@@ -331,3 +331,20 @@ CREATE TABLE IF NOT EXISTS data_version (
     changed_at  timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO data_version (name) VALUES ('weather'), ('plantation') ON CONFLICT (name) DO NOTHING;
+
+-- ---------------------------------------------------------------------------
+-- Scheduled data refresh (high availability: every backend node runs the scheduler)
+-- ---------------------------------------------------------------------------
+
+-- One row per scheduled refresh time. The node whose INSERT creates the row runs that
+-- refresh; the others see the row and skip it, so each slot runs once across all nodes.
+-- A claim whose node died mid-run (no refresh lock held, not finished) may be taken over
+-- once by another node within the catch-up window (attempts counts the claims).
+CREATE TABLE IF NOT EXISTS refresh_schedule_slot (
+    slot         timestamptz PRIMARY KEY,
+    claimed_by   text        NOT NULL,
+    claimed_at   timestamptz NOT NULL DEFAULT now(),
+    attempts     integer     NOT NULL DEFAULT 1,
+    finished_at  timestamptz,
+    exit_code    integer
+);

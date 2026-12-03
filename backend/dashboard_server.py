@@ -15,10 +15,11 @@ import html
 import json
 import posixpath
 import re
+import signal
 import socket
+import sys
 import threading
 import time
-from collections import defaultdict, deque
 from datetime import date
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,14 +28,14 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 import psycopg2
 import psycopg2.errors
 
-from backend import config
+from backend import config, login_throttle, refresh_scheduler
 from backend.all_regions import cumulative_rainfall_data
 from backend.all_regions.cumulative_rainfall_data import build_cumulative_rainfall
 from backend.all_regions.dashboard_payload import load_payload, payload_bytes
 from backend.all_regions.forecast_changes import build_forecast_changes, build_last_week_accuracy
 from backend.auth import service as auth
 from backend.auth import sso
-from backend.database import auth_repository, repository
+from backend.database import auth_repository, db, repository
 from backend.serving_cache import ResponseCache
 
 
@@ -52,7 +53,9 @@ CACHE_WARM_SECONDS = 60
 PUBLIC_PATHS = {"/login.html", "/css/login.css", "/js/login.js", "/api/login", "/api/health", "/api/auth/check",
                 "/api/sso/config", "/api/sso/login", "/api/sso/callback",
                 # DWS Hub SDK: loaded on every page, the sign-in page included.
-                "/js/hub_sdk.js", "/api/hub-sdk/config"}
+                "/js/hub_sdk.js", "/api/hub-sdk/config",
+                # Load balancer probes (high availability).
+                "/health/live", "/health/ready"}
 ANY_SIGNED_IN = "signed_in"
 ALL_REGIONS_APIS = {"/api/cumulative-rainfall", "/api/forecast-changes", "/api/last-week-forecast-accuracy"}
 ADMIN_USER_PATH = re.compile(r"^/api/admin/users/(\d+)(/password)?$")
@@ -60,11 +63,14 @@ MAX_BODY_BYTES = 16 * 1024
 # Marks one automatic restart of a Hub sign-in, so an unknown state cannot loop.
 SSO_RESTART_COOKIE = "rainfall_sso_restart"
 
-# Per-IP throttle on failed sign-ins, on top of the per-account lockout.
-FAILED_LOGIN_WINDOW_SECONDS = 600
-FAILED_LOGINS_PER_IP = 20
-_failed_logins: dict[str, deque] = defaultdict(deque)
-_failed_logins_lock = threading.Lock()
+# Per-IP throttle on failed sign-ins, on top of the per-account lockout (shared by all
+# backend nodes through Redis when REDIS_URL is set, see backend/login_throttle.py).
+LOGIN_THROTTLE = login_throttle.from_config()
+# Cleared on SIGTERM: /health/ready answers 503 so the load balancer stops sending requests.
+READY = threading.Event()
+READY.set()
+# Paths a backend answers in API-only mode (BACKEND_API_ONLY); everything else is 404.
+API_ONLY_PREFIXES = ("/api/", "/inhouse/data/", "/health/")
 
 
 def session_token_from(cookie_header: str) -> str | None:
@@ -126,6 +132,11 @@ def hub_sdk_config(user: dict | None) -> dict:
             identity["id"] = user["sso_subject"]
     return {"enabled": True, "scriptUrl": config.HUB_SDK_SCRIPT_URL, "appKey": config.HUB_SDK_APP_KEY,
             "release": config.APP_RELEASE or None, "user": identity}
+
+
+def outside_api(path: str) -> bool:
+    """True when the backend runs API-only and the path is not an API or health path."""
+    return config.BACKEND_API_ONLY and not canonical_path(path).startswith(API_ONLY_PREFIXES)
 
 
 def allowed_for(user: dict, sections: tuple[str, ...]) -> bool:
@@ -286,6 +297,31 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(503, {"status": "error", "problem": "Backend error (details in the backend log)"})
         return self.send_json(200, {"status": "ok", "plantationVersion": version})
 
+    def send_live(self) -> None:
+        """The process is up and answering (load balancer liveness)."""
+        self.send_json(200, {"status": "live"})
+
+    def send_ready(self) -> None:
+        """Ready for traffic: not stopping and the database answers; 503 otherwise.
+
+        Redis is reported but never makes a node unready (it is a cache only).
+        """
+        if not READY.is_set():
+            return self.send_json(503, {"status": "stopping"})
+        try:
+            repository.check_schema()
+        except Exception as exc:
+            self.log_error("Readiness: database not ready: %s", str(exc).strip())
+            return self.send_json(503, {"status": "not ready", "problem": "database"})
+        self.send_json(200, {"status": "ready", "redis": LOGIN_THROTTLE.redis_status()})
+
+    def refuse_outside_api(self) -> bool:
+        """In API-only mode, answer 404 for anything but /api, in-house data and health."""
+        if outside_api(urlparse(self.path).path):
+            self.send_json(404, {"error": "Not found"})
+            return True
+        return False
+
     def send_auth_check(self) -> None:
         """Page access decision for the frontend proxy (nginx auth_request).
 
@@ -331,13 +367,24 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ---- GET / HEAD -------------------------------------------------------
     def do_HEAD(self):
-        allowed, _ = self.authorize(urlparse(self.path).path)
+        if self.refuse_outside_api():
+            return None
+        path = urlparse(self.path).path
+        if path in ("/health/live", "/health/ready"):
+            return self.do_GET()
+        allowed, _ = self.authorize(path)
         if allowed:
             super().do_HEAD()
 
     def do_GET(self):
+        if self.refuse_outside_api():
+            return None
         url = urlparse(self.path)
         path = url.path
+        if path == "/health/live":
+            return self.send_live()
+        if path == "/health/ready":
+            return self.send_ready()
         allowed, user = self.authorize(path)
         if not allowed:
             return None
@@ -401,6 +448,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ---- POST -------------------------------------------------------------
     def do_POST(self):
+        if self.refuse_outside_api():
+            return None
         path = urlparse(self.path).path
         allowed, user = self.authorize(path)
         if not allowed:
@@ -498,25 +547,18 @@ class Handler(SimpleHTTPRequestHandler):
     def handle_login(self, data: dict, ip: str) -> None:
         if not config.LOCAL_LOGIN_ENABLED:
             return self.send_json(403, {"error": "Sign in with DWS Hub."})
-        now = time.monotonic()
-        with _failed_logins_lock:
-            attempts = _failed_logins[ip]
-            while attempts and now - attempts[0] > FAILED_LOGIN_WINDOW_SECONDS:
-                attempts.popleft()
-            if len(attempts) >= FAILED_LOGINS_PER_IP:
-                return self.send_json(429, {"error": "Too many failed sign-in attempts. Wait a few minutes."})
+        if LOGIN_THROTTLE.blocked(ip):
+            return self.send_json(429, {"error": "Too many failed sign-in attempts. Wait a few minutes."})
         try:
             token, user = auth.login(str(data.get("email") or ""), str(data.get("password") or ""),
                                      ip_address=ip, user_agent=self.headers.get("User-Agent"))
         except auth.AuthError as exc:
-            with _failed_logins_lock:
-                _failed_logins[ip].append(now)
+            LOGIN_THROTTLE.failed(ip)
             return self.send_json(401, {"error": str(exc)})
         except Exception as exc:
             self.log_error("Sign-in failed: %s", exc)
             return self.send_json(500, {"error": "Sign-in is unavailable. Try again shortly."})
-        with _failed_logins_lock:
-            _failed_logins.pop(ip, None)
+        LOGIN_THROTTLE.succeeded(ip)
         self.send_json(200, {"ok": True, "home": auth.home_path(user), "user": auth.public_user(user)},
                        cookie=self.session_cookie(token, config.SESSION_HOURS * 3600))
 
@@ -562,14 +604,72 @@ def warm_caches_forever() -> None:
         time.sleep(CACHE_WARM_SECONDS)
 
 
+class DashboardServer(ThreadingHTTPServer):
+    """Threaded server that knows how many requests are in flight (for a graceful stop)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.in_flight = 0
+        self._idle = threading.Condition()
+
+    def process_request_thread(self, request, client_address):
+        with self._idle:
+            self.in_flight += 1
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._idle:
+                self.in_flight -= 1
+                self._idle.notify_all()
+
+    def wait_idle(self, timeout: float) -> bool:
+        with self._idle:
+            return self._idle.wait_for(lambda: self.in_flight == 0, timeout=max(0.0, timeout))
+
+
+# Seconds between failing readiness and closing the listener, so the load balancer (health
+# check 2 s x 2) stops sending new requests before the port closes.
+DRAIN_SECONDS = 5
+
+
+def graceful_stop(server: DashboardServer, scheduler, grace: float) -> None:
+    """SIGTERM: fail readiness, keep serving briefly, stop accepting, finish in-flight requests."""
+    started = time.monotonic()
+    READY.clear()
+    print("Stopping: readiness now fails; finishing in-flight requests", flush=True)
+    if scheduler:
+        scheduler.stop()
+    time.sleep(min(DRAIN_SECONDS, grace / 2))
+    server.shutdown()  # serve_forever() returns; no new connections are accepted
+    if not server.wait_idle(grace - (time.monotonic() - started)):
+        print(f"Stopping with {server.in_flight} request(s) still running after {grace:.0f} s", flush=True)
+
+
 def main() -> None:
     socket.setdefaulttimeout(30)
     threading.Thread(target=warm_caches_forever, name="cache-warmer", daemon=True).start()
-    server = ThreadingHTTPServer((config.DASHBOARD_HOST, config.DASHBOARD_PORT), Handler)
-    print(f"Dashboard ready: http://localhost:{config.DASHBOARD_PORT}")
+    scheduler = refresh_scheduler.start()
+    server = DashboardServer((config.DASHBOARD_HOST, config.DASHBOARD_PORT), Handler)
+    stopper: list[threading.Thread] = []
+
+    def on_sigterm(signum, frame):
+        if not stopper:  # shutdown() must not run on the thread inside serve_forever()
+            stopper.append(threading.Thread(target=graceful_stop, name="graceful-stop",
+                                            args=(server, scheduler, config.SHUTDOWN_GRACE_SECONDS)))
+            stopper[0].start()
+
+    signal.signal(signal.SIGTERM, on_sigterm)
+    mode = "API only" if config.BACKEND_API_ONLY else "pages and API"
+    print(f"Dashboard ready: http://localhost:{config.DASHBOARD_PORT} ({mode})")
     print(f"Network address: {config.DASHBOARD_PUBLIC_URL}")
     print("Keep this window open. Press Ctrl+C to stop.")
     server.serve_forever()
+    if stopper:
+        stopper[0].join()
+    server.server_close()
+    db.reset_pools()
+    print("Stopped.", flush=True)
+    sys.exit(0)
 
 
 if __name__ == "__main__":

@@ -51,8 +51,11 @@ DATABASE_PORT = _int("DATABASE_PORT", 5432)
 DATABASE_NAME = _get("DATABASE_NAME", "plantation_rainfall")
 # disable | prefer | require | verify-full (use require or stricter for Apsara RDS).
 DATABASE_SSLMODE = _get("DATABASE_SSLMODE", "prefer")
-# Open connections kept per backend process (reused across requests).
+# Open connections kept per backend process (reused across requests). Two backend nodes
+# (high availability) double this: keep nodes x pool + refresh well under max_connections.
 DATABASE_POOL_SIZE = _int("DATABASE_POOL_SIZE", 10)
+# CA bundle for sslmode=verify-ca / verify-full (ApsaraDB CA file); empty = none.
+DATABASE_SSLROOTCERT = os.getenv("DATABASE_SSLROOTCERT", "").strip()
 
 
 def database_user() -> str:
@@ -67,6 +70,31 @@ def database_password() -> str:
 DASHBOARD_HOST = _get("DASHBOARD_HOST", "0.0.0.0")
 DASHBOARD_PORT = _int("DASHBOARD_PORT", 8080)
 DASHBOARD_PUBLIC_URL = _get("DASHBOARD_PUBLIC_URL", f"http://localhost:{DASHBOARD_PORT}/")
+
+
+def _flag(name: str, default: str = "false") -> bool:
+    return _get(name, default).lower() in ("1", "true", "yes")
+
+
+# --- High availability (two backend nodes behind a load balancer) ----------------
+# true: the backend answers only /api/*, /inhouse/data/* and /health/*; every other path
+# is 404 (pages come from the frontend nginx). false keeps the all-in-one local server.
+BACKEND_API_ONLY = _flag("BACKEND_API_ONLY")
+# On SIGTERM: report not-ready, finish in-flight requests for at most this long, then exit.
+SHUTDOWN_GRACE_SECONDS = _int("SHUTDOWN_GRACE_SECONDS", 20)
+# Shared Redis (ApsaraDB for Redis) for the per-address failed sign-in throttle, so every
+# node counts the same attempts. redis://[:password@]host:6379/0 or rediss:// for TLS.
+# Empty = each node counts on its own (as before). Redis is a cache only: when it is down
+# or empty the dashboard keeps working and the throttle falls back to the node's memory.
+REDIS_URL = os.getenv("REDIS_URL", "").strip()
+REDIS_KEY_PREFIX = os.getenv("REDIS_KEY_PREFIX", "plantation-rainfall:").strip()
+# In-app data refresh schedule, local time (the image runs Asia/Jakarta), e.g. 06:30,12:00.
+# Every backend node runs the scheduler; each slot runs exactly once across all nodes
+# (claimed in PostgreSQL). Empty = off (the refresh is started by host cron, as before).
+REFRESH_TIMES = os.getenv("REFRESH_TIMES", "").strip()
+REFRESH_DAYS = _get("REFRESH_DAYS", "mon,tue,wed,thu,fri,sat")
+# A slot missed while every node was down still runs if a node comes up within this window.
+REFRESH_CATCH_UP_MINUTES = _int("REFRESH_CATCH_UP_MINUTES", 60)
 
 # --- Sign-in and sessions ---------------------------------------------------
 SESSION_HOURS = _int("SESSION_HOURS", 12)

@@ -4,8 +4,10 @@
 # Before any page is served, nginx asks the backend (/api/auth/check) whether the
 # signed-in user may see it, so all access rules live in one place: the backend.
 #
-# ${BACKEND_URL} is filled in at container start (e.g. http://backend:8000 in
-# docker compose, or the backend server's address on staging/production).
+# The backend upstream (rainfall_backend) and the visitor-address rules are written at
+# container start by 40-backend-upstream.sh into conf.d/00-backend.conf, from
+# BACKEND_SERVERS (high availability: both backend nodes, e.g. the ALB internal listener's
+# Zone A and Zone B addresses) or BACKEND_URL (one backend, e.g. http://backend:8000).
 
 # CSS/JS links are stamped with ?v=<content hash> when the image is built
 # (nginx/stamp_assets.py), so a stamped URL never changes content: browsers may keep
@@ -26,12 +28,10 @@ server {
     # browser used (port mappings, load balancers, HTTPS termination).
     absolute_redirect off;
 
-    # Visitor address when a front proxy sits in front of this container (production: the
-    # server's own nginx serving http://plantation-rainfall.kpndomain.com). Requests from
-    # ${TRUSTED_PROXY_CIDR} may set X-Real-IP; $remote_addr then becomes the visitor, which is
-    # what the backend logs and throttles on. Default 127.0.0.1/32: no front proxy, no effect.
-    set_real_ip_from ${TRUSTED_PROXY_CIDR};
-    real_ip_header X-Real-IP;
+    # Visitor address: when a front proxy (the server's own nginx, or the ALB) sits in front
+    # of this container, requests from TRUSTED_PROXY_CIDR may report it in REAL_IP_HEADER, and
+    # $remote_addr becomes the visitor, which the backend logs and throttles on. The rules
+    # are in conf.d/00-backend.conf. Default 127.0.0.1/32: no front proxy, no effect.
 
     gzip on;
     gzip_proxied any;
@@ -42,7 +42,13 @@ server {
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy same-origin always;
 
-    # Liveness probe for Docker / load balancers (no sign-in, no backend call).
+    # Liveness probes for Docker and load balancers (no sign-in, no backend call).
+    # /health is the ALB server group check (HEAD /health, expect 200); /healthz is kept.
+    location = /health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
     location = /healthz {
         access_log off;
         default_type text/plain;
@@ -50,36 +56,50 @@ server {
     }
 
     # ---- backend API and in-house data ------------------------------------
+    # Keep-alive to the backends (Connection ""), and a failed request (refused, timeout,
+    # 502/503/504) is tried once on the other backend; a POST only if it never reached one.
     location /api/ {
-        proxy_pass ${BACKEND_URL};
+        proxy_pass http://rainfall_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 3s;
         proxy_read_timeout 120s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
     }
 
     location /inhouse/data/ {
-        proxy_pass ${BACKEND_URL};
+        proxy_pass http://rainfall_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 3s;
         proxy_read_timeout 120s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
     }
 
     # ---- page access check --------------------------------------------------
     location = /_auth {
         internal;
-        proxy_pass ${BACKEND_URL}/api/auth/check;
+        proxy_pass http://rainfall_backend/api/auth/check;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header X-Original-URI $request_uri;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_connect_timeout 3s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
     }
 
     # 401 (not signed in) and 403 (role not allowed): the backend says where to go.

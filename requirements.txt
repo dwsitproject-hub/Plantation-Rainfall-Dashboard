@@ -3,3 +3,5 @@ pandas>=2.2
 psycopg2-binary>=2.9.9
 python-dotenv>=1.0
 PyJWT[crypto]>=2.8
+# Shared sign-in throttle across backend nodes (used only when REDIS_URL is set).
+redis>=5.0

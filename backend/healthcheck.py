@@ -1,8 +1,8 @@
-"""Docker health check for the backend image: is the dashboard server answering?
+"""Docker health check for the backend image: is the dashboard server ready (/health/ready)?
 
 The same image also runs one-off jobs through ``docker compose run`` (the data
 refresh, init_db, create_admin, imports). Those containers do not run the web
-server, so checking /api/health there could only fail and would mark them
+server, so checking /health/ready there could only fail and would mark them
 "unhealthy" for no reason. They report healthy instead; the job's own exit code
 says whether it worked.
 """
@@ -30,7 +30,7 @@ def main() -> int:
         return 0
     port = os.environ.get("DASHBOARD_PORT", "8000")
     try:
-        urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5)
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/health/ready", timeout=5)
     except Exception as exc:  # any failure (refused, timeout, HTTP 503) means unhealthy
         print(f"Health check failed: {exc}", file=sys.stderr)
         return 1

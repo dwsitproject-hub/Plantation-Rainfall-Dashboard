@@ -1,0 +1,30 @@
+# HIGH AVAILABILITY - frontend node (the same file on the Zone A and Zone B frontend servers).
+#
+# Users -> ALB (server group plantation-rainfall-web, HEAD /health) -> this nginx -> /api via
+# the ALB internal listener (BACKEND_SERVERS = its Zone A and Zone B addresses) -> backends.
+#
+# Run through the wrapper:   deploy/ha/dc.sh fe ps | logs -f | up -d ...
+# Compose variables: /opt/plantation-rainfall/compose.env
+# Frontend settings: /opt/plantation-rainfall/frontend.env (copy deploy/ha/frontend.env.example)
+name: ${COMPOSE_PROJECT_NAME:-plantation-rainfall-fe}
+
+services:
+  frontend:
+    image: plantation-rainfall-frontend:${RELEASE_TAG:-current}
+    env_file: ${RAINFALL_SETTINGS_DIR:?Set RAINFALL_SETTINGS_DIR in compose.env}/frontend.env
+    ports:
+      - "${FRONTEND_PORT:?Set FRONTEND_PORT in compose.env}:8080"
+    stop_grace_period: 15s
+    restart: unless-stopped
+    networks: [rainfall]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  rainfall:
+    ipam:
+      config:
+        - subnet: ${RAINFALL_SUBNET:?Set RAINFALL_SUBNET in compose.env (the /24 from the Infra register)}

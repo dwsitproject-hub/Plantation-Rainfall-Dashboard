@@ -15,14 +15,22 @@ RUN python /tmp/stamp_assets.py /site
 
 FROM nginx:1.27-alpine
 
-ENV BACKEND_URL=http://backend:8000
-# Address range of a front proxy allowed to report the visitor's IP (see nginx config).
-ENV TRUSTED_PROXY_CIDR=127.0.0.1/32
+# One backend (BACKEND_URL), or every backend node for high availability (BACKEND_SERVERS,
+# host:port list, e.g. the ALB internal listener's two zone addresses): see
+# nginx/40-backend-upstream.sh, which writes the upstream at container start.
+ENV BACKEND_URL=http://backend:8000 \
+    BACKEND_SERVERS= \
+    BACKEND_KEEPALIVE_TIMEOUT=10s
+# Proxies allowed to report the visitor's IP (comma separated), and the header they use:
+# X-Real-IP from a host nginx, X-Forwarded-For from the ALB.
+ENV TRUSTED_PROXY_CIDR=127.0.0.1/32 \
+    REAL_IP_HEADER=X-Real-IP
 
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY --chmod=755 nginx/40-backend-upstream.sh /docker-entrypoint.d/40-backend-upstream.sh
 COPY --from=site /site/ /usr/share/nginx/html/
 
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --start-interval=2s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1

@@ -24,10 +24,14 @@ SCHEMA = "rainfall"  # must match backend/database/schema.sql
 POOL_WAIT_SECONDS = 30
 # Replace pooled connections idle longer than this (servers may drop idle connections).
 POOL_MAX_IDLE_SECONDS = 300
+# A connection idle longer than this is checked (SELECT 1) before it is lent out, so a
+# database failover or a killed session costs a reconnect, not a failed request.
+POOL_PING_AFTER_SECONDS = 1
 
 
 def connect(*, user: str | None = None, password: str | None = None,
             dbname: str | None = None) -> psycopg2.extensions.connection:
+    tls = {"sslrootcert": config.DATABASE_SSLROOTCERT} if config.DATABASE_SSLROOTCERT else {}
     return psycopg2.connect(
         host=config.DATABASE_HOST,
         port=config.DATABASE_PORT,
@@ -39,7 +43,18 @@ def connect(*, user: str | None = None, password: str | None = None,
         application_name="plantation-rainfall",
         options=f"-c search_path={SCHEMA},public",
         keepalives=1, keepalives_idle=60, keepalives_interval=10, keepalives_count=3,
+        **tls,
     )
+
+
+def _alive(connection: psycopg2.extensions.connection) -> bool:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+        connection.rollback()
+        return True
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        return False
 
 
 class _Pool:
@@ -60,8 +75,13 @@ class _Pool:
                     return connect()
                 if connection.closed:
                     continue
-                if time.monotonic() - idle_since > POOL_MAX_IDLE_SECONDS:
+                idle_for = time.monotonic() - idle_since
+                if idle_for > POOL_MAX_IDLE_SECONDS:
                     connection.close()
+                    continue
+                if idle_for > POOL_PING_AFTER_SECONDS and not _alive(connection):
+                    connection.close()
+                    self.close_all()  # a failover drops every session: do not try the rest one by one
                     continue
                 return connection
         except BaseException:
@@ -72,6 +92,7 @@ class _Pool:
         try:
             if broken or connection.closed:
                 connection.close()
+                self.close_all()  # the others were most likely dropped by the same failover
             else:
                 self.idle.put_nowait((connection, time.monotonic()))
         finally:
@@ -100,7 +121,7 @@ def _pool() -> _Pool:
 
 
 def reset_pools() -> None:
-    """Close every pooled connection (tests that recreate the database)."""
+    """Close every pooled connection (graceful stop; tests that recreate the database)."""
     with _pools_lock:
         for pool in _pools.values():
             pool.close_all()

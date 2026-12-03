@@ -1,0 +1,21 @@
+# Two-node HA test on one machine: PostgreSQL and Redis next to the HA backend and frontend
+# files. Used by deploy/ha/local-test/run.sh only (throwaway data, no secrets).
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: plantation_rainfall
+      POSTGRES_USER: rainfall_app
+      POSTGRES_PASSWORD: local-test-only
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rainfall_app", "-d", "plantation_rainfall"]
+      interval: 2s
+      retries: 30
+    networks: [rainfall]
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+    networks: [rainfall]

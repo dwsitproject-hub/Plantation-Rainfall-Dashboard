@@ -31,3 +31,7 @@ deploy/**/.env.staging
 deploy/**/.env.production
 deploy/**/logs/
 deploy/**/import/
+
+# HA local two-node test (generated)
+deploy/ha/local-test/backend.env
+deploy/ha/local-test/certs/

@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from backend import dashboard_server
+from backend import dashboard_server, login_throttle
 from backend.auth import passwords, service
 from backend.database import auth_repository, init_db
 from backend.database.db import transaction
@@ -20,7 +20,7 @@ PASSWORD = "Plantation2026"
 @pytest.fixture
 def auth_db(db):
     init_db.apply_schema()  # the db fixture truncates every table, including the seeded roles
-    dashboard_server._failed_logins.clear()
+    dashboard_server.LOGIN_THROTTLE = login_throttle.LoginThrottle()
     return db
 
 
@@ -275,7 +275,7 @@ def test_logout_ends_session(server):
 
 
 def test_failed_logins_are_throttled_per_ip(server, monkeypatch):
-    monkeypatch.setattr(dashboard_server, "FAILED_LOGINS_PER_IP", 3)
+    monkeypatch.setattr(login_throttle, "FAILED_LOGINS_PER_IP", 3)
     client = Client(server)
     for _ in range(3):
         assert client.login("nobody@example.com", "Wrong-password-1")[0] == 401

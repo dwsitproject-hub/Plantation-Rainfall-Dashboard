@@ -1,0 +1,61 @@
+# HIGH AVAILABILITY - backend node (the same file on the Zone A and Zone B backend servers).
+#
+# Two backend containers per server, so a release replaces one while the other answers
+# (deploy/ha/release.sh). The ALB internal listener's server group holds every backend
+# container port of both zones; the frontends reach them only through that listener.
+#
+# Run through the wrapper, which reads the settings outside the code checkout:
+#   deploy/ha/dc.sh be ps | logs -f | up -d ...
+# Compose variables: /opt/plantation-rainfall/compose.env (copy deploy/ha/compose.env.example)
+# App settings:      /opt/plantation-rainfall/backend.env (copy deploy/ha/backend.env.example)
+#
+# No container_name, no host-IP binding and no extra_hosts: the file is identical on every
+# node; addresses come from DNS names in backend.env (readiness rules R2, R8).
+name: ${COMPOSE_PROJECT_NAME:-plantation-rainfall-be}
+
+x-backend: &backend
+  image: plantation-rainfall-backend:${RELEASE_TAG:-current}
+  env_file: ${RAINFALL_SETTINGS_DIR:?Set RAINFALL_SETTINGS_DIR in compose.env}/backend.env
+  environment:
+    DASHBOARD_HOST: 0.0.0.0
+    DASHBOARD_PORT: 8000
+    # Pages come from the frontend; the backend answers /api, /inhouse/data and /health only.
+    BACKEND_API_ONLY: "true"
+    # The port is open only to the ALB, which only frontends can use: trust the X-Real-IP
+    # the frontend nginx sets (security group rule in docs/HA-READINESS.md).
+    TRUST_PROXY_HEADERS: "true"
+  # Optional ApsaraDB CA file for DATABASE_SSLMODE=verify-ca (DATABASE_SSLROOTCERT=/app/certs/...).
+  volumes:
+    - type: bind
+      source: ${RAINFALL_SETTINGS_DIR}/certs
+      target: /app/certs
+      read_only: true
+      bind:
+        create_host_path: true
+  # SIGTERM: readiness fails at once, in-flight requests finish, exit within ~25 s.
+  stop_grace_period: 30s
+  restart: unless-stopped
+  networks: [rainfall]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  backend-1:
+    <<: *backend
+    ports:
+      - "${BACKEND_PORT_1:?Set BACKEND_PORT_1 in compose.env}:8000"
+  backend-2:
+    <<: *backend
+    ports:
+      - "${BACKEND_PORT_2:?Set BACKEND_PORT_2 in compose.env}:8000"
+
+networks:
+  rainfall:
+    # Pinned outside 172.16.0.0/12 and the office ranges: Docker's default 172.17-31.x
+    # networks hide routes to ApsaraDB, the Synology and the office (Platform lessons).
+    ipam:
+      config:
+        - subnet: ${RAINFALL_SUBNET:?Set RAINFALL_SUBNET in compose.env (the /24 from the Infra register)}
