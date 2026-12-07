@@ -1,23 +1,111 @@
-let DATA, requestController;
-const $=selector=>document.querySelector(selector);
-const fmt=value=>value==null?'—':Number(value).toLocaleString(undefined,{maximumFractionDigits:1});
-const escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const dateLabel=value=>new Date(value+'T00:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
-const tooltip=document.createElement('div');tooltip.className='chart-tooltip';tooltip.setAttribute('role','status');document.body.appendChild(tooltip);
-
-function cycleStartYear(text,month){return Number(text.slice(0,4))-(Number(text.slice(5,7))<month?1:0)}
-function periodLabel(year,month){const endMonth=month===1?12:month-1,endYear=month===1?year:year+1;return`${months[month-1]} ${year} – ${months[endMonth-1]} ${endYear}`}
-function path(points,field,x,y){let drawing=false;return points.map(row=>{if(row[field]==null){drawing=false;return''}const part=`${drawing?'L':'M'}${x(row.day)} ${y(row[field])}`;drawing=true;return part}).join(' ')}
-
-function attachHover(chart,points){chart.onpointermove=event=>{const box=chart.getBoundingClientRect(),plotStart=box.left+box.width*70/1200,plotWidth=box.width*(1200-70-24)/1200,day=Math.max(0,Math.min(1,(event.clientX-plotStart)/plotWidth))*points.at(-1).day,row=points.reduce((nearest,item)=>Math.abs(item.day-day)<Math.abs(nearest.day-day)?item:nearest,points[0]),current=row.actual!=null?`Actual: ${fmt(row.actual)} mm`:row.forecast!=null?`Actual + forecast: ${fmt(row.forecast)} mm`:'Beyond available forecast';tooltip.innerHTML=`<strong>${row.day?`Week ${row.week} · through ${dateLabel(row.date)}`:'Period start'}</strong><span>Current period <b>${current}</b></span><span>Historical average <b>${fmt(row.average)} mm</b></span><span>Historical minimum <b>${fmt(row.min)} mm</b></span><small>Period start year: ${row.minYears.join(', ')}</small><span>Historical maximum <b>${fmt(row.max)} mm</b></span><small>Period start year: ${row.maxYears.join(', ')}</small>`;tooltip.classList.add('show');tooltip.style.left=Math.max(10,Math.min(innerWidth-tooltip.offsetWidth-10,event.clientX+14))+'px';tooltip.style.top=Math.max(10,Math.min(innerHeight-tooltip.offsetHeight-10,event.clientY-tooltip.offsetHeight-14))+'px'};chart.onpointerleave=()=>tooltip.classList.remove('show')}
-
-function renderTable(result){const displayed=[...result.points].reverse().find(row=>row.forecast!=null||row.actual!=null),currentTotal=displayed?.forecast??displayed?.actual??null,currentVs=currentTotal!=null&&displayed.average>0?(currentTotal/displayed.average-1)*100:null,annualAverage=result.points.at(-1).average,description=displayed?.forecast!=null&&displayed.day>result.actualOffset?`actual + forecast through ${dateLabel(displayed.date)}`:`actual through ${result.actualThrough?dateLabel(result.actualThrough):'—'}`;let html=`<tr class="current-period-row"><td>${escapeHtml(result.currentLabel)} (${description})</td><td>${fmt(currentTotal)}</td><td>${currentVs==null?'—':`${currentVs>0?'+':''}${fmt(currentVs)}%`}</td></tr><tr class="average-row"><td>Historical 12-month average</td><td>${fmt(annualAverage)}</td><td>—</td></tr>`;html+=[...result.historicalPeriods].reverse().map(period=>{const change=annualAverage>0?(period.total/annualAverage-1)*100:null;return`<tr><td>${escapeHtml(period.label)}</td><td>${fmt(period.total)}</td><td>${change==null?'—':`${change>0?'+':''}${fmt(change)}%`}</td></tr>`}).join('');$('#periodTable').innerHTML=html}
-
-function draw(result){const points=result.points,W=1200,H=500,p={l:70,r:24,t:20,b:54},iw=W-p.l-p.r,ih=H-p.t-p.b,values=points.flatMap(row=>[row.max,row.actual,row.forecast]).filter(value=>value!=null),ceiling=Math.max(1,...values)*1.08,x=day=>p.l+day/result.currentDays*iw,y=value=>p.t+ih-value/ceiling*ih;let svg=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;for(let tick=0;tick<=5;tick++){const yy=p.t+tick*ih/5;svg+=`<line class="gridline" x1="${p.l}" y1="${yy}" x2="${W-p.r}" y2="${yy}"/><text class="axis" x="3" y="${yy+4}">${Math.round(ceiling*(1-tick/5))} mm</text>`}const upper=points.map(row=>`${x(row.day)},${y(row.max)}`).join(' '),lower=[...points].reverse().map(row=>`${x(row.day)},${y(row.min)}`).join(' ');svg+=`<polygon class="range-band" points="${upper} ${lower}"/><path class="cumulative-average" d="${path(points,'average',x,y)}"/><path class="cumulative-current" d="${path(points,'actual',x,y)}"/><path class="cumulative-forecast" d="${path(points,'forecast',x,y)}"/>`;for(const row of points){if(row.day>0&&row.day%28===0)svg+=`<line class="week-grid" x1="${x(row.day)}" y1="${p.t}" x2="${x(row.day)}" y2="${H-p.b}"/><text class="axis" text-anchor="middle" x="${x(row.day)}" y="${H-14}">W${row.week}</text>`;if(row.day===0||row.day===result.currentDays)svg+=`<text class="axis" text-anchor="${row.day?'end':'start'}" x="${x(row.day)}" y="${H-14}">${row.day?`W${row.week}`:'Start'}</text>`;if(row.day&&row.day%7===0&&row.actual!=null)svg+=`<circle class="cumulative-current-dot" cx="${x(row.day)}" cy="${y(row.actual)}" r="2.8"/>`;if(row.day&&row.day%7===0&&row.forecast!=null&&row.day>result.actualOffset)svg+=`<circle class="cumulative-forecast-dot" cx="${x(row.day)}" cy="${y(row.forecast)}" r="3"/>`}
-if(result.actualOffset>0){const boundary=points.find(row=>row.day===result.actualOffset);svg+=`<line class="actual-boundary" x1="${x(result.actualOffset)}" y1="${p.t}" x2="${x(result.actualOffset)}" y2="${H-p.b}"/><circle class="cumulative-current-dot" cx="${x(result.actualOffset)}" cy="${y(boundary.actual)}" r="4"/>`}svg+='</svg>';const chart=$('#cumulativeChart');chart.innerHTML=svg;const name=DATA.regions.find(item=>item.key===result.region).region,lastForecast=[...points].reverse().find(row=>row.forecast!=null&&row.day>result.actualOffset);$('#chartTitle').textContent=`${name}: ${result.currentLabel} (mm)`;$('#periodNote').textContent=`Seven-day blocks start 1 ${months[result.startMonth-1]} · historical benchmark ${periodLabel(result.baselineStart,result.startMonth)} through ${periodLabel(result.baselineEnd,result.startMonth)} · ${result.historicalYears.length} complete periods · actual through ${dateLabel(result.lastActual)}`+(lastForecast?` · plotted forecast through ${dateLabel(lastForecast.date)} (complete weeks only)`:'');attachHover(chart,points);renderTable(result)}
-
-function refreshBaselineYears(reset=false){const month=Number($('#startMonth').value),currentStart=cycleStartYear(DATA.rainLastActual,month),minimum=Math.min(...DATA.monthly.map(row=>Number(row.month.slice(0,4)))),years=Array.from({length:Math.max(0,currentStart-minimum)},(_,index)=>minimum+index),start=$('#baselineStart'),end=$('#baselineEnd'),oldStart=Number(start.value),oldEnd=Number(end.value),options=years.map(year=>`<option value="${year}">${year}</option>`).join('');start.innerHTML=end.innerHTML=options;start.value=String(!reset&&years.includes(oldStart)?oldStart:Math.max(years[0],years.at(-1)-9));end.value=String(!reset&&years.includes(oldEnd)?oldEnd:years.at(-1))}
-async function render(){requestController?.abort();requestController=new AbortController();const query=new URLSearchParams({region:$('#region').value,startMonth:$('#startMonth').value,from:$('#baselineStart').value,to:$('#baselineEnd').value});try{const response=await fetch(`/api/cumulative-rainfall?${query}`,{signal:requestController.signal}),result=await response.json();if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);$('#error').hidden=true;draw(result)}catch(error){if(error.name==='AbortError')return;$('#error').hidden=false;$('#error').textContent=`Cumulative rainfall could not be loaded: ${error.message}`}}
-function setupControls(){const ordered=[...DATA.regions].sort((a,b)=>Number(b.key.startsWith('Overall '))-Number(a.key.startsWith('Overall '))||a.country.localeCompare(b.country)||a.region.localeCompare(b.region));$('#region').innerHTML=ordered.map(region=>`<option value="${region.key}">${region.key.startsWith('Overall ')?region.region:`${region.region}, ${region.country}`}</option>`).join('');$('#startMonth').innerHTML=months.map((month,index)=>`<option value="${index+1}">${month}</option>`).join('');$('#startMonth').value='7';refreshBaselineYears(true);$('#region').onchange=render;$('#startMonth').onchange=()=>{refreshBaselineYears(true);render()};for(const id of ['baselineStart','baselineEnd'])$('#'+id).onchange=()=>{if(Number($('#baselineStart').value)>Number($('#baselineEnd').value))$('#baselineEnd').value=$('#baselineStart').value;render()}}
-async function init(){try{const response=await fetch('/api/data');DATA=await response.json();if(!response.ok)throw new Error(DATA.error||`HTTP ${response.status}`);$('#coverage').textContent=`Actuals through ${DATA.rainLastActual} • Forecast to ${DATA.forecastEnd}`;setupControls();await render()}catch(error){$('#coverage').textContent='Data unavailable';$('#error').hidden=false;$('#error').textContent=`Cumulative rainfall could not be loaded: ${error.message}`}}init();
+const $ = selector => document.querySelector(selector);
+const countries = ['Indonesia', 'Malaysia', 'Thailand'];
+const selectedYears = new Set();
+const datasets = new Map();
+let dataset, activeSource, setYears, loadVersion = 0;
+const {months, seasonYear, el, readDataset} = CumulativeChart;
+function options(select, items, previous) {
+  select.replaceChildren(...items.map(([key, label]) => new Option(label, key)));
+  if (items.some(([key]) => String(key) === previous)) select.value = previous;
+}
+function route() {
+  const url=new URL(location.href);
+  const source=url.searchParams.get('data')==='inhouse'?'inhouse':'regional';
+  return {source,country:url.searchParams.get('country')||'',region:url.searchParams.get('region')||''};
+}
+function hrefFor(source,country='',region='') {
+  const url=new URL(location.href);
+  for(const [key,value] of Object.entries({data:source==='inhouse'?source:'',country,region}))
+    if(value)url.searchParams.set(key,value);else url.searchParams.delete(key);
+  return url.pathname+url.search;
+}
+function drill(label,href,cls) {
+  const link=el('a',cls,label);link.href=href;link.dataset.drill='';return link;
+}
+function render() {
+  if(!dataset)return;
+  CumulativeChart.hideTooltip();
+  const root=$('#regionSections'),trail=$('#areaTrail'),state=route();
+  const validCountries=countries.filter(name=>dataset.areas['Overall '+name]);
+  const country=validCountries.includes(state.country)?state.country:'';
+  const regions=Object.keys(dataset.areas).filter(key=>country && key.startsWith(country+'|')).map(k=>k.split('|')[1]).sort();
+  const region=regions.includes(state.region)?state.region:'';
+  options($('#country'),[['','All countries'],...validCountries.map(v=>[v,v])],country);
+  options($('#region'),[['','All regions'],...regions.map(v=>[v,v])],region);
+  $('#region').disabled=!country;
+  $('#historyWindow').hidden=!$('#showHistory').checked;
+  trail.replaceChildren(country?drill('All countries',hrefFor(activeSource)):el('strong','','All countries'));
+  if(country)trail.append(region?drill(country,hrefFor(activeSource,country)):el('strong','',country));
+  if(region)trail.append(el('strong','',region));
+  root.replaceChildren();
+  function cardFor(name,key,overall) {
+    const card=el('article','panel area-card'),head=el('div','area-heading');
+    const title=el('div');title.append(el('h2','',name));head.append(title);card.append(head);root.append(card);
+    if(!dataset.areas[key]) {card.append(el('p','metric-unit','No inhouse plantations in this country.'));return;}
+    if(overall)head.append(drill('View regions →',hrefFor(activeSource,name),'detail-link'));
+    const last=dataset.areas[key].actual.at(-1)?.[0];
+    title.append(el('p','','mm'+(last?' · Actuals to '+last:'')));
+    CumulativeChart.plot(card, dataset, activeSource, key, {
+      month: +$('#startMonth').value, years: selectedYears, shaded: $('#showHistory').checked,
+      from: +$('#overviewStart').value, to: +$('#overviewEnd').value
+    });
+  }
+  if(!country)validCountries.forEach(name=>cardFor(name,'Overall '+name,true));
+  else (region?[region]:regions).forEach(name=>cardFor(name,country+'|'+name,false));
+}
+function setupYears() {
+  const month=+$('#startMonth').value;
+  const end=seasonYear(dataset.last,month)-1, first=+dataset.first.slice(0,4);
+  const years=Array.from({length:Math.max(0,end-first+1)},(_,i)=>first+i);
+  const opts=years.map(v=>[v,String(v)]);
+  for(const [id,defaultYear] of [['#overviewStart',Math.max(first,end-9)],['#overviewEnd',end]]) {
+    const select=$(id), previous=+select.value;
+    options(select,opts,String(years.includes(previous)?previous:defaultYear));
+  }
+  setYears(years);
+}
+async function load() {
+  const version=++loadVersion;
+  const canViewInhouse = (await window.dashboardSession)?.sections.includes('inhouse');
+  if (version !== loadVersion) return;
+  const source = canViewInhouse ? route().source : 'regional';
+  $('#source').value=source;
+  if(source===activeSource && dataset){render();return;}
+  dataset=null;activeSource=source;
+  $('#regionSections').replaceChildren();$('#areaTrail').replaceChildren();$('#method').textContent='';
+  $('#error').hidden=true;$('#coverage').textContent='Loading rainfall data…';
+  try {
+    if(!datasets.has(source))datasets.set(source,readDataset(source).catch(err=>{datasets.delete(source);throw err;}));
+    const loaded=await datasets.get(source);
+    if(version!==loadVersion)return;
+    dataset=loaded;
+    $('#coverage').textContent=(source==='regional'?'Open-Meteo':'SAP')+' actuals through '+dataset.last;
+    $('#method').textContent=source==='inhouse'
+      ? 'Totals sum daily averages across reporting estates. Missing SAP readings are excluded. The historical band uses periods with readings in both the first and last months.'
+      : 'Country totals accumulate average daily rainfall across major plantation regions. Dashed segments include forecast rainfall through the last complete seven-day block.';
+    setupYears();render();
+  } catch(e) {
+    if(version!==loadVersion)return;
+    $('#error').hidden=false;$('#error').textContent='Cumulative rainfall could not be loaded: '+e.message;
+    $('#coverage').textContent='Data unavailable';
+  }
+}
+function navigate(href) {history.pushState(null,'',href);load();window.scrollTo(0,0);}
+options($('#startMonth'),months.map((m,i)=>[i+1,m]),new URLSearchParams(location.search).get('month') || '7');
+$('#source').onchange=()=>navigate(hrefFor($('#source').value));
+$('#country').onchange=()=>navigate(hrefFor(activeSource,$('#country').value));
+$('#region').onchange=()=>navigate(hrefFor(activeSource,$('#country').value,$('#region').value));
+$('#startMonth').onchange=()=>{if(dataset){dataset.cycles.clear();setupYears();render();}};
+$('#showHistory').onchange=()=>{$('#historyWindow').hidden=!$('#showHistory').checked;render();};
+for(const id of ['overviewStart','overviewEnd'])$('#'+id).onchange=()=>{
+  if(+$('#overviewStart').value>+$('#overviewEnd').value)$('#'+(id==='overviewStart'?'overviewEnd':'overviewStart')).value=$('#'+id).value;
+  render();
+};
+$('main').addEventListener('click',event=>{
+  const link=event.target.closest('a[data-drill]');
+  if(!link||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();navigate(link.href);
+});
+window.addEventListener('popstate',load);
+setYears=setupYearComparison(selectedYears,render);
+load();

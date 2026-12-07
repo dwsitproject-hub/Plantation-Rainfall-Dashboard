@@ -1,17 +1,214 @@
-let DATA, range=90;const $=s=>document.querySelector(s);const missing=n=>n==null||Number.isNaN(Number(n));
-// Missing readings (e.g. soil moisture before 2017) show as a dash, never as 0 or an error.
-const fmt=n=>missing(n)?'—':Number(n).toLocaleString(undefined,{maximumFractionDigits:1}),fixed=(n,d)=>missing(n)?'—':Number(n).toFixed(d);
-function svgEl(tag,a={}){return `<${tag} ${Object.entries(a).map(([k,v])=>`${k}="${v}"`).join(' ')}>`}
-const hoverTip=document.createElement('div');hoverTip.className='chart-tooltip';hoverTip.setAttribute('role','status');document.body.appendChild(hoverTip);
-function attachHover(el,rows,render){el.onpointermove=e=>{if(!rows.length)return;const box=el.getBoundingClientRect(),viewWidth=Number(el.dataset.hoverViewWidth)||100,left=Number(el.dataset.hoverLeft)||5,right=Number(el.dataset.hoverRight)||5,pointerX=(e.clientX-box.left)/box.width*viewWidth,ratio=Math.max(0,Math.min(1,(pointerX-left)/(viewWidth-left-right))),row=rows[Math.round(ratio*(rows.length-1))];hoverTip.innerHTML=render(row);hoverTip.classList.add('show');const tw=hoverTip.offsetWidth,th=hoverTip.offsetHeight;hoverTip.style.left=Math.min(innerWidth-tw-10,e.clientX+14)+'px';hoverTip.style.top=Math.max(10,Math.min(innerHeight-th-10,e.clientY-th-14))+'px'};el.onpointerleave=()=>hoverTip.classList.remove('show')}
-function selected(){return $('#region').value}
-function update(){const key=selected(), summary=DATA.regions.find(r=>r.key===key);$('#totalRain').textContent=fmt(summary.forecastRain)+' mm';$('#wetDays').textContent=summary.wetDays+' days';$('#avgTemperature').textContent=summary.avgTemperature==null?'—':fmt(summary.avgTemperature)+' °C';$('#avgSoil').textContent=summary.avgSoil?.toFixed(3)+' m³/m³';$('#peakRain').textContent=fmt(summary.maxRain)+' mm';drawDaily(key);drawTemperature(key);drawHistory(key);drawTable();drawSeasonality()}
-function drawDaily(key){let rows=DATA.daily.filter(r=>r.region===key),forecast=rows.filter(r=>r.type==='forecast');let actual=rows.filter(r=>r.type==='historical_actual').slice(-range);rows=[...actual,...forecast];const W=900,H=330,p={l:45,r:48,t:14,b:30},iw=W-p.l-p.r,ih=H-p.t-p.b,maxR=Math.max(20,...rows.map(r=>r.rain))*1.12,soils=rows.map(r=>r.soil).filter(v=>!missing(v)),minS=(soils.length?Math.min(...soils):0)-.02,maxS=(soils.length?Math.max(...soils):0)+.02,x=i=>p.l+i/(rows.length-1)*iw,yR=v=>p.t+ih-v/maxR*ih,yS=v=>p.t+ih-(v-minS)/(maxS-minS)*ih;let s=svgEl('svg',{viewBox:`0 0 ${W} ${H}`,preserveAspectRatio:'none'});for(let i=0;i<=4;i++){let y=p.t+i*ih/4;s+=`<line class="gridline" x1="${p.l}" y1="${y}" x2="${W-p.r}" y2="${y}"/><text class="axis" x="5" y="${y+4}">${fmt(maxR*(1-i/4))} mm</text>`}const fi=rows.findIndex(r=>r.type==='forecast');if(fi>=0)s+=`<rect class="forecast-zone" x="${x(fi)-2}" y="${p.t}" width="${W-p.r-x(fi)+2}" height="${ih}"/><text class="axis" x="${x(fi)+6}" y="${p.t+14}">FORECAST</text>`;const bw=Math.max(1,iw/rows.length*.65);rows.forEach((r,i)=>s+=`<rect class="rain-bar" x="${x(i)-bw/2}" y="${yR(r.rain)}" width="${bw}" height="${p.t+ih-yR(r.rain)}" rx="1"/>`);s+=`<path class="soil-line" d="${rows.map((r,i)=>missing(r.soil)?'':(i&&!missing(rows[i-1].soil)?'L':'M')+x(i)+' '+yS(r.soil)).filter(Boolean).join(' ')}"/>`;[0,Math.floor((rows.length-1)/2),rows.length-1].forEach(i=>s+=`<text class="axis" text-anchor="${i===0?'start':i===rows.length-1?'end':'middle'}" x="${x(i)}" y="${H-7}">${rows[i].date.slice(5)}</text>`);s+=`<text class="axis" text-anchor="end" x="${W-2}" y="${p.t+4}">${maxS.toFixed(2)}</text><text class="axis" text-anchor="end" x="${W-2}" y="${p.t+ih}">${minS.toFixed(2)}</text></svg>`;const el=$('#chart');el.innerHTML=s;attachHover(el,rows,r=>`<strong>${r.date}</strong><span>Rainfall <b>${fmt(r.rain)} mm</b></span><span>Soil moisture <b>${fixed(r.soil,3)} m³/m³</b></span><small>${r.type==='forecast'?'Forecast':'Historical actual'}</small>`)}
-function drawTemperature(key){let rows=DATA.daily.filter(r=>r.region===key),forecast=rows.filter(r=>r.type==='forecast');let actual=rows.filter(r=>r.type==='historical_actual').slice(-range);rows=[...actual,...forecast];if(!rows.length)return;const W=1200,H=220,p={l:42,r:12,t:10,b:28},iw=W-p.l-p.r,ih=H-p.t-p.b,values=rows.map(r=>r.temperature).filter(v=>v!=null),min=Math.floor(Math.min(...values)-1),max=Math.ceil(Math.max(...values)+1),x=i=>p.l+i/Math.max(1,rows.length-1)*iw,y=v=>p.t+ih-(v-min)/(max-min)*ih;let s=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;for(let i=0;i<=4;i++){const yy=p.t+i*ih/4,val=max-(max-min)*i/4;s+=`<line class="gridline" x1="${p.l}" y1="${yy}" x2="${W-p.r}" y2="${yy}"/><text class="axis" x="2" y="${yy+4}">${val.toFixed(1)}°</text>`}const fi=rows.findIndex(r=>r.type==='forecast');if(fi>=0)s+=`<rect class="forecast-zone" x="${x(fi)-2}" y="${p.t}" width="${W-p.r-x(fi)+2}" height="${ih}"/><text class="axis" x="${x(fi)+6}" y="${p.t+14}">FORECAST</text>`;s+=`<path class="temperature-line" d="${rows.map((r,i)=>(i?'L':'M')+x(i)+' '+y(r.temperature)).join(' ')}"/>`;[0,Math.floor((rows.length-1)/2),rows.length-1].forEach(i=>s+=`<text class="axis" text-anchor="${i===0?'start':i===rows.length-1?'end':'middle'}" x="${x(i)}" y="${H-7}">${rows[i].date.slice(5)}</text>`);s+='</svg>';const el=$('#temperatureChart');el.innerHTML=s;attachHover(el,rows,r=>`<strong>${r.date}</strong><span>Daily mean temperature <b>${fmt(r.temperature)} °C</b></span><small>${r.type==='forecast'?'Forecast':'Historical actual'}</small>`)}
-function drawHistory(key){const rows=DATA.monthly.filter(r=>r.region===key),W=1200,H=175,p={l:38,r:10,t:5,b:24},iw=W-p.l-p.r,ih=H-p.t-p.b,max=Math.max(...rows.map(r=>r.rain))*1.08,x=i=>p.l+i/(rows.length-1)*iw,y=v=>p.t+ih-v/max*ih;let d=rows.map((r,i)=>(i?'L':'M')+x(i)+' '+y(r.rain)).join(' '),area=d+` L${x(rows.length-1)} ${p.t+ih} L${p.l} ${p.t+ih} Z`;let s=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3578e5" stop-opacity=".34"/><stop offset="1" stop-color="#3578e5" stop-opacity=".02"/></linearGradient></defs><path d="${area}" fill="url(#g)"/><path d="${d}" fill="none" stroke="#3578e5" stroke-width="2"/>`;for(let yv=0;yv<=max;yv+=Math.ceil(max/3/100)*100){s+=`<text class="axis" x="0" y="${y(yv)+3}">${yv}</text>`}s+=`<text class="axis" x="${p.l}" y="${H-4}">${rows[0].month}</text><text class="axis" text-anchor="end" x="${W-p.r}" y="${H-4}">${rows.at(-1).month}</text></svg>`;const el=$('#historyChart');el.innerHTML=s;$('#historyLabel').textContent=`${rows.length} months • mm per month`;attachHover(el,rows,r=>`<strong>${r.month}</strong><span>Monthly rainfall <b>${fmt(r.rain)} mm</b></span><span>Average temperature <b>${fmt(r.temperature)} °C</b></span><span>Average soil moisture <b>${fixed(r.soil,3)} m³/m³</b></span>`)}
-function drawTable(){const key=selected();$('#outlook').innerHTML=[...DATA.regions].sort((a,b)=>b.forecastRain-a.forecastRain).map(r=>{let c=r.forecastRain>180?'wet':r.avgSoil<.25?'watch':'normal',label=c==='wet'?'High rain':c==='watch'?'Dry watch':'Balanced';return `<tr${r.key===key?' style="font-weight:700"':''}><td>${r.region}<small style="display:block;color:#71848a">${r.country}</small></td><td>${fmt(r.forecastRain)} mm</td><td>${r.avgTemperature==null?'—':fmt(r.avgTemperature)+' °C'}</td><td>${r.avgSoil?.toFixed(3)}</td><td><span class="signal ${c}">${label}</span></td></tr>`}).join('')}
-function drawSeason(metric,target,unit){const rows=DATA.seasonality.filter(r=>r.region===selected()),W=560,H=220,p={l:44,r:12,t:12,b:28},iw=W-p.l-p.r,ih=H-p.t-p.b,fields=[...rows.flatMap(r=>[r[metric+'Current'],r[metric+'Min'],r[metric+'Max']])].filter(v=>v!=null),min=metric==='soil'?Math.floor(Math.min(...fields)*100)/100:0,max=Math.max(...fields)*1.08,x=m=>p.l+(m-1)/11*iw,y=v=>p.t+ih-(v-min)/(max-min)*ih,path=(field,list=rows)=>list.filter(r=>r[field]!=null).map((r,i)=>(i?'L':'M')+x(r.month)+' '+y(r[field])).join(' ');let s=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;for(let i=0;i<=3;i++){let yy=p.t+i*ih/3,val=max-(max-min)*i/3;s+=`<line class="gridline" x1="${p.l}" y1="${yy}" x2="${W-p.r}" y2="${yy}"/><text class="axis" x="2" y="${yy+4}">${metric==='soil'?val.toFixed(2):Math.round(val)}</text>`}const top=rows.map(r=>`${x(r.month)},${y(r[metric+'Max'])}`).join(' '),bottom=[...rows].reverse().map(r=>`${x(r.month)},${y(r[metric+'Min'])}`).join(' ');s+=`<polygon class="range-band" points="${top} ${bottom}"><title>Previous 10-year minimum to maximum</title></polygon><path class="average-line" d="${path(metric+'Avg')}"/><path class="current-line" d="${path(metric+'Current')}"/>`;rows.filter(r=>r[metric+'Current']!=null).forEach(r=>s+=`<circle class="season-dot" cx="${x(r.month)}" cy="${y(r[metric+'Current'])}" r="4" fill="#14a99d"><title>${r.currentYear}: ${r[metric+'Current']} ${unit}</title></circle>`);const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];months.forEach((m,i)=>s+=`<text class="axis" text-anchor="middle" x="${x(i+1)}" y="${H-6}">${m}</text>`);s+='</svg>';const el=$(target);el.innerHTML=s;const r=rows[0];if(r)$('#seasonTitle').textContent=`${DATA.regions.find(x=>x.key===selected()).region}: ${r.currentYear} vs ${r.baselineStart}–${r.baselineEnd}`;attachHover(el,rows,r=>{const cur=r[metric+'Current'];return `<strong>${months[r.month-1]} ${r.currentYear}</strong><span>Current year <b>${cur==null?'No data':fmt(cur)+' '+unit}</b></span><span>10-year average <b>${fmt(r[metric+'Avg'])} ${unit}</b></span><span>10-year range <b>${fmt(r[metric+'Min'])}–${fmt(r[metric+'Max'])} ${unit}</b></span><small>Baseline ${r.baselineStart}–${r.baselineEnd}</small>`})}
-function setupBaseline(){const current=+DATA.lastActual.slice(0,4),soilStart=+DATA.soilHistoryStart.slice(0,4),years=[...new Set(DATA.weekly.filter(r=>r.type==='historical_actual').map(r=>r.year).filter(y=>y>=2000&&y<current))].sort((a,b)=>a-b),options=years.map(y=>`<option value="${y}">${y}</option>`).join('');for(const [startId,endId] of [['baselineStart','baselineEnd'],['monthlyBaselineStart','monthlyBaselineEnd']]){const start=$('#'+startId),end=$('#'+endId);start.innerHTML=options;end.innerHTML=options;start.value=Math.max(years[0],years.at(-1)-9,soilStart);end.value=years.at(-1);start.onchange=()=>{if(+start.value>+end.value)end.value=start.value;update()};end.onchange=()=>{if(+end.value<+start.value)start.value=end.value;update()}}}
-function drawWeeklySeason(metric,target,unit){const key=selected(),currentYear=+DATA.lastActual.slice(0,4),start=+$('#baselineStart').value,end=+$('#baselineEnd').value,all=DATA.weekly.filter(r=>r.region===key),actual=new Map(all.filter(r=>r.year===currentYear&&r.type==='historical_actual').map(r=>[r.week,r])),forecast=new Map(all.filter(r=>r.year===currentYear&&r.type==='forecast').map(r=>[r.week,r])),baseline=all.filter(r=>r.type==='historical_actual'&&r.year>=start&&r.year<=end),rows=[];for(let week=1;week<=53;week++){const values=baseline.filter(r=>r.week===week&&r[metric]!=null).map(r=>({year:r.year,value:r[metric]})),nums=values.map(v=>v.value);if(!nums.length)continue;const min=Math.min(...nums),max=Math.max(...nums);rows.push({week,weekStart:(actual.get(week)||forecast.get(week)||values[0]).weekStart,actual:actual.get(week)?.[metric]??null,forecast:forecast.get(week)?.[metric]??null,avg:nums.reduce((a,b)=>a+b,0)/nums.length,min,max,minYears:values.filter(v=>v.value===min).map(v=>v.year),maxYears:values.filter(v=>v.value===max).map(v=>v.year)})}const W=700,H=230,p={l:44,r:12,t:12,b:30},iw=W-p.l-p.r,ih=H-p.t-p.b,fields=rows.flatMap(r=>[r.actual,r.forecast,r.min,r.max]).filter(v=>v!=null),floor=metric==='soil'?Math.floor(Math.min(...fields)*100)/100:0,ceil=Math.max(...fields)*1.08,x=w=>p.l+(w-1)/52*iw,y=v=>p.t+ih-(v-floor)/(ceil-floor)*ih,path=field=>rows.filter(r=>r[field]!=null).map((r,i)=>(i?'L':'M')+x(r.week)+' '+y(r[field])).join(' ');let s=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;for(let i=0;i<=3;i++){const yy=p.t+i*ih/3,val=ceil-(ceil-floor)*i/3;s+=`<line class="gridline" x1="${p.l}" y1="${yy}" x2="${W-p.r}" y2="${yy}"/><text class="axis" x="2" y="${yy+4}">${metric==='soil'?val.toFixed(2):Math.round(val)}</text>`}const top=rows.map(r=>`${x(r.week)},${y(r.max)}`).join(' '),bottom=[...rows].reverse().map(r=>`${x(r.week)},${y(r.min)}`).join(' ');s+=`<polygon class="range-band" points="${top} ${bottom}"/><path class="average-line" d="${path('avg')}"/><path class="current-line" d="${path('actual')}"/><path class="current-forecast-line" d="${path('forecast')}"/>`;rows.filter(r=>r.actual!=null).forEach(r=>s+=`<circle class="season-dot" cx="${x(r.week)}" cy="${y(r.actual)}" r="3" fill="#14a99d"/>`);rows.filter(r=>r.forecast!=null).forEach(r=>s+=`<circle class="season-dot" cx="${x(r.week)}" cy="${y(r.forecast)}" r="3" fill="#3578e5"/>`);[1,5,9,13,17,21,25,29,33,37,41,45,49,53].forEach(w=>s+=`<text class="axis" text-anchor="middle" x="${x(w)}" y="${H-7}">W${w}</text>`);s+='</svg>';const el=$(target);el.innerHTML=s;const region=DATA.regions.find(r=>r.key===key).region;$('#seasonTitle').textContent=`${region}: weekly ${currentYear} actual + forecast vs ${start}–${end}`;$('#baselineAvgLabel').textContent=`${start}–${end} average`;$('#baselineRangeLabel').textContent=`${start}–${end} min–max`;attachHover(el,rows,r=>`<strong>Week ${r.week}</strong><span>Current actual <b>${r.actual==null?'No data':fmt(r.actual)+' '+unit}</b></span><span>Current forecast <b>${r.forecast==null?'No data':fmt(r.forecast)+' '+unit}</b></span><span>Range average <b>${fmt(r.avg)} ${unit}</b></span><span>Minimum <b>${fmt(r.min)} ${unit}</b></span><small>Minimum year: ${r.minYears.join(', ')}</small><span>Maximum <b>${fmt(r.max)} ${unit}</b></span><small>Maximum year: ${r.maxYears.join(', ')}</small><small>ISO week • baseline ${start}–${end}</small>`)}
-function drawSeasonRange(metric,target,unit){const key=selected(),currentYear=+DATA.lastActual.slice(0,4),start=+$('#baselineStart').value,end=+$('#baselineEnd').value,all=DATA.monthly.filter(r=>r.region===key),current=new Map(all.filter(r=>+r.month.slice(0,4)===currentYear).map(r=>[+r.month.slice(5,7),r[metric]])),baseline=all.filter(r=>{const y=+r.month.slice(0,4);return y>=start&&y<=end}),rows=[];for(let month=1;month<=12;month++){const values=baseline.filter(r=>+r.month.slice(5,7)===month&&r[metric]!=null).map(r=>({year:+r.month.slice(0,4),value:r[metric]})),nums=values.map(v=>v.value),min=Math.min(...nums),max=Math.max(...nums);rows.push({month,current:current.get(month)??null,avg:nums.reduce((a,b)=>a+b,0)/nums.length,min,max,minYears:values.filter(v=>v.value===min).map(v=>v.year),maxYears:values.filter(v=>v.value===max).map(v=>v.year)})}const W=560,H=220,p={l:44,r:12,t:12,b:28},iw=W-p.l-p.r,ih=H-p.t-p.b,fields=rows.flatMap(r=>[r.current,r.min,r.max]).filter(v=>v!=null),floor=metric==='soil'?Math.floor(Math.min(...fields)*100)/100:0,ceil=Math.max(...fields)*1.08,x=m=>p.l+(m-1)/11*iw,y=v=>p.t+ih-(v-floor)/(ceil-floor)*ih,path=field=>rows.filter(r=>r[field]!=null).map((r,i)=>(i?'L':'M')+x(r.month)+' '+y(r[field])).join(' ');let s=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;for(let i=0;i<=3;i++){let yy=p.t+i*ih/3,val=ceil-(ceil-floor)*i/3;s+=`<line class="gridline" x1="${p.l}" y1="${yy}" x2="${W-p.r}" y2="${yy}"/><text class="axis" x="2" y="${yy+4}">${metric==='soil'?val.toFixed(2):Math.round(val)}</text>`}const top=rows.map(r=>`${x(r.month)},${y(r.max)}`).join(' '),bottom=[...rows].reverse().map(r=>`${x(r.month)},${y(r.min)}`).join(' ');s+=`<polygon class="range-band" points="${top} ${bottom}"/><path class="average-line" d="${path('avg')}"/><path class="current-line" d="${path('current')}"/>`;rows.filter(r=>r.current!=null).forEach(r=>s+=`<circle class="season-dot" cx="${x(r.month)}" cy="${y(r.current)}" r="4" fill="#14a99d"/>`);const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];months.forEach((m,i)=>s+=`<text class="axis" text-anchor="middle" x="${x(i+1)}" y="${H-6}">${m}</text>`);s+='</svg>';const el=$(target);el.innerHTML=s;const region=DATA.regions.find(r=>r.key===key).region;$('#seasonTitle').textContent=`${region}: ${currentYear} vs ${start}–${end}`;$('#baselineAvgLabel').textContent=`${start}–${end} average`;$('#baselineRangeLabel').textContent=`${start}–${end} min–max`;attachHover(el,rows,r=>`<strong>${months[r.month-1]} ${currentYear}</strong><span>Current year <b>${r.current==null?'No data':fmt(r.current)+' '+unit}</b></span><span>Range average <b>${fmt(r.avg)} ${unit}</b></span><span>Minimum <b>${fmt(r.min)} ${unit}</b></span><small>Minimum year: ${r.minYears.join(', ')}</small><span>Maximum <b>${fmt(r.max)} ${unit}</b></span><small>Maximum year: ${r.maxYears.join(', ')}</small><small>Selected baseline ${start}–${end}</small>`)}
-async function init(){try{const res=await fetch('/api/data');DATA=await res.json();if(!res.ok)throw Error(DATA.error);$('#coverage').textContent=`Actuals through ${DATA.lastActual} • Forecast to ${DATA.forecastEnd}`;const ordered=[...DATA.regions].sort((a,b)=>(b.key.startsWith('Overall ')-a.key.startsWith('Overall '))||a.country.localeCompare(b.country)||a.region.localeCompare(b.region));$('#region').innerHTML=ordered.map(r=>`<option value="${r.key}">${r.key.startsWith('Overall ')?r.region:r.region+', '+r.country}</option>`).join('');$('#region').addEventListener('change',update);document.querySelectorAll('[data-range]').forEach(b=>b.onclick=()=>{range=+b.dataset.range;document.querySelectorAll('[data-range]').forEach(x=>x.classList.toggle('active',x===b));update()});setupBaseline();update()}catch(e){$('#error').hidden=false;$('#error').textContent='Dashboard data could not be loaded: '+e.message;$('#coverage').textContent='Data unavailable'}}init();
+let DATA, cumulativeData;
+const $ = selector => document.querySelector(selector);
+const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-GB', {maximumFractionDigits: 1});
+const dayMs = 86400000;
+const stamp = date => Date.parse(date + 'T00:00:00Z');
+const isoDay = time => new Date(time).toISOString().slice(0,10);
+const hoverTip = document.createElement('div');
+hoverTip.className = 'chart-tooltip';
+hoverTip.setAttribute('role','status');
+document.body.append(hoverTip);
+
+function attachHover(element, rows, describe) {
+  element.onpointermove = event => {
+    const box = element.getBoundingClientRect();
+    const width = +element.dataset.hoverViewWidth, left = +element.dataset.hoverLeft, right = +element.dataset.hoverRight;
+    const fraction = ((event.clientX-box.left)*width/box.width-left)/(width-left-right);
+    const index = Math.round(Math.max(0,Math.min(1,fraction))*(rows.length-1));
+    hoverTip.innerHTML = describe(rows[index]);
+    hoverTip.classList.add('show');
+    hoverTip.style.left = Math.max(4,Math.min(innerWidth-hoverTip.offsetWidth-6,event.clientX+10))+'px';
+    hoverTip.style.top = Math.max(4,Math.min(innerHeight-hoverTip.offsetHeight-6,event.clientY-hoverTip.offsetHeight-8))+'px';
+  };
+  element.onpointerleave = () => hoverTip.classList.remove('show');
+}
+
+function area() { return DATA.regions.find(row=>row.key===$('#region').value); }
+function populateRegions(preferred) {
+  const rows = DATA.regions.filter(row=>row.country===$('#country').value)
+    .sort((a,b)=>Number(b.key.startsWith('Overall '))-Number(a.key.startsWith('Overall '))||a.region.localeCompare(b.region));
+  $('#region').replaceChildren(...rows.map(row=>new Option(row.key.startsWith('Overall ')?'Major plantation areas':row.region,row.key)));
+  if (rows.some(row=>row.key===preferred)) $('#region').value=preferred;
+}
+function detailUrl(page, extra={}) {
+  const row=area(), query=new URLSearchParams({country:row.country,...extra});
+  if (!row.key.startsWith('Overall ')) query.set('region',row.region);
+  return page+'?'+query;
+}
+
+function setupDates() {
+  const dates=DATA.rainDaily.concat(DATA.temperatureDaily).map(row=>row.date).sort();
+  const first=dates[0], last=dates.at(-1), origin=stamp(first), max=(stamp(last)-origin)/dayMs;
+  const from=$('#dateFrom'), to=$('#dateTo'), start=$('#startHandle'), end=$('#endHandle');
+  for(const input of [from,to]) {input.min=first;input.max=last;}
+  for(const handle of [start,end]) {handle.min=0;handle.max=max;handle.step=1;}
+  function sync() {
+    start.value=(stamp(from.value)-origin)/dayMs;end.value=(stamp(to.value)-origin)/dayMs;
+    start.setAttribute('aria-valuetext',from.value);end.setAttribute('aria-valuetext',to.value);
+    const track=$('.slider-track');
+    track.style.setProperty('--a',(max?100*start.value/max:0)+'%');
+    track.style.setProperty('--b',(max?100*end.value/max:100)+'%');
+  }
+  function reset() {
+    const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Singapore'}).format(new Date());
+    to.value=today<first?first:today>last?last:today;
+    from.value=[first,to.value.slice(0,4)+'-01-01'].sort().at(-1);
+    sync();
+  }
+  reset();
+  for(const [input,handle,isStart] of [[from,start,true],[to,end,false]]) {
+    input.onchange=()=>{
+      if(!input.value){input.value=isoDay(origin+Number(handle.value)*dayMs);}
+      input.value=input.value<first?first:input.value>last?last:input.value;
+      if(from.value>to.value){if(isStart)to.value=from.value;else from.value=to.value;}
+      sync();drawDailyCharts();
+    };
+    handle.oninput=()=>{
+      const offset=isStart?Math.min(+start.value,+end.value):Math.max(+start.value,+end.value);
+      input.value=isoDay(origin+offset*dayMs);sync();drawDailyCharts();
+    };
+  }
+  $('#ytd').onclick=()=>{reset();drawDailyCharts();};
+}
+
+function drawDailyCharts() {
+  hoverTip.classList.remove('show');
+  const from=$('#dateFrom').value,to=$('#dateTo').value,key=area().key;
+  const days=new Map();
+  for(let t=stamp(from);t<=stamp(to);t+=dayMs){const date=isoDay(t);days.set(date,{date});}
+  for(const [metric,source] of [['rain',DATA.rainDaily],['soil',soilChartData().soilDaily],['temperature',DATA.temperatureDaily]]) {
+    for(const row of source) {
+      if(row.region!==key||!days.has(row.date)||!Number.isFinite(row[metric]))continue;
+      const entry=days.get(row.date);entry[metric]=row[metric];entry[metric+'Type']=row.type;
+    }
+  }
+  const rows=[...days.values()];
+  dailyChart($('#chart'),rows,false);dailyChart($('#temperatureChart'),rows,true);
+}
+
+function dailyChart(element,rows,temperature) {
+  const W=Math.max(250,element.clientWidth),H=Math.max(90,element.clientHeight);
+  const left=31,right=temperature?12:35,top=10,bottom=19,iw=W-left-right,ih=H-top-bottom;
+  const metric=temperature?'temperature':'rain', lineMetric=temperature?'temperature':'soil';
+  const values=rows.map(row=>row[metric]).filter(Number.isFinite);
+  const lineValues=rows.map(row=>row[lineMetric]).filter(Number.isFinite);
+  if(!values.length&&!lineValues.length){element.textContent='No readings in this date range.';element.onpointermove=null;return;}
+  const low=temperature?Math.floor(Math.min(...values)-.5):0;
+  const high=temperature?Math.ceil(Math.max(...values)+.5):Math.max(5,Math.ceil(Math.max(...values)/5)*5);
+  const lineLow=temperature?low:Math.floor((Math.min(...lineValues)-.005)*100)/100;
+  const lineHigh=temperature?high:Math.ceil((Math.max(...lineValues)+.005)*100)/100;
+  const x=i=>left+(rows.length===1?.5:i/(rows.length-1))*iw;
+  const y=v=>top+ih*(1-(v-low)/(high-low));
+  const lineY=v=>top+ih*(1-(v-lineLow)/(lineHigh-lineLow));
+  let svg=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;
+  for(let tick=0;tick<3;tick++){
+    const v=low+(high-low)*tick/2,yy=y(v);
+    svg+=`<line class="gridline" x1="${left}" x2="${W-right}" y1="${yy}" y2="${yy}"/><text class="axis" x="1" y="${yy+3}">${fmt(v)}</text>`;
+    if(!temperature&&lineValues.length)svg+=`<text class="axis" x="${W-2}" text-anchor="end" y="${yy+3}">${(lineLow+(lineHigh-lineLow)*tick/2).toFixed(2)}</text>`;
+  }
+  const forecast=rows.findIndex(row=>row[metric+'Type']==='forecast');
+  if(forecast>=0)svg+=`<rect x="${x(forecast)-1}" y="${top}" width="${Math.max(1,W-right-x(forecast)+1)}" height="${ih}" fill="#e6eeea"><title>Forecast</title></rect>`;
+  if(!temperature){
+    const bar=Math.min(20,Math.max(1,iw/rows.length*.7));
+    for(const [i,r] of rows.entries())if(r.rain!=null)svg+=`<rect x="${x(i)-bar/2}" y="${y(r.rain)}" width="${bar}" height="${Math.max(0,top+ih-y(r.rain))}" fill="#5688a6"/>`;
+  }
+  const color=temperature?'#ae643b':'#327965';
+  const paths={actual:'',forecast:''};
+  let previous;
+  for(const [i,row] of rows.entries()) {
+    if(row[lineMetric]==null){previous=null;continue;}
+    const point=x(i).toFixed(2)+' '+lineY(row[lineMetric]).toFixed(2);
+    const kind=row[lineMetric+'Type']==='forecast'?'forecast':'actual';
+    paths[kind]+=previous?`M${previous}L${point}`:'';
+    if(!previous && rows[i+1]?.[lineMetric]==null)svg+=`<circle cx="${x(i)}" cy="${lineY(row[lineMetric])}" r="2.7" fill="${color}"/>`;
+    previous=point;
+  }
+  for(const kind of ['actual','forecast']) svg+=`<path d="${paths[kind]}" fill="none" stroke="${color}" stroke-width="1.6" ${kind==='forecast'?'stroke-dasharray="4 3"':''}/>`;
+  const ticks=new Set([0,Math.round((rows.length-1)/2),rows.length-1]);
+  for(const i of ticks)svg+=`<text class="axis" text-anchor="${i===0?'start':i===rows.length-1?'end':'middle'}" x="${x(i)}" y="${H-3}">${new Date(rows[i].date+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'})}</text>`;
+  element.innerHTML=svg+'</svg>';
+  Object.assign(element.dataset,{hoverViewWidth:W,hoverLeft:left,hoverRight:right});
+  attachHover(element,rows,row=>{
+    const entry=(field,label,unit)=>`<span>${label}${row[field+'Type']==='forecast'?' forecast':''} <b>${row[field]==null?'No reading':(field==='soil'?row[field].toFixed(3):fmt(row[field]))+' '+unit}</b></span>`;
+    return '<strong>'+row.date+'</strong>'+(temperature?entry('temperature','Mean temperature','°C'):entry('rain','Rainfall','mm')+entry('soil','Soil moisture · '+soilDepthLabel(),'m³/m³'));
+  });
+}
+
+function drawSeasons() {
+  const start=+$('#baselineStart').value,end=+$('#baselineEnd').value,region=area().key;
+  for(const period of ['week','month']){
+    const href=detailUrl(period==='week'?'weekly-seasonality.html':'monthly-seasonality.html',
+      {depth:$('#soilDepth').value,from:String(start),to:String(end)});
+    $('#'+period+'Open').href=href;
+    for(const [metric,suffix,unit] of [['rain','Rain','mm'],['soil','Soil','m³/m³']]){
+      const id='#'+period+suffix;
+      $(id+'Link').href=href;
+      $(id+'Link').setAttribute('aria-label','Explore '+period+'ly '+metric+' seasonality for '+area().region);
+      renderSeasonalChart(period,metric,id,unit,{region,start,end,combined:true,historySource:'Open-Meteo',compact:true,
+        cutoff:metric==='soil'?soilChartData().soilLastActual:DATA.lastActual});
+    }
+  }
+}
+
+function drawCumulative() {
+  const month=+$('#cycleMonth').value, root=$('#cumChart');
+  $('#cumOpen').href=detailUrl('cumulative-rainfall.html',{month:String(month)});
+  if(!cumulativeData)return;
+  CumulativeChart.hideTooltip();root.replaceChildren();
+  if (!cumulativeData.areas[area().key]) {
+    root.textContent = 'No cumulative rainfall records for this area.';
+    return;
+  }
+  const to=CumulativeChart.seasonYear(cumulativeData.last,month)-1;
+  CumulativeChart.plot(root,cumulativeData,'regional',area().key,{month,years:[],shaded:true,fit:true,from:Math.max(+cumulativeData.first.slice(0,4),to-9),to});
+}
+
+function drawOutlook() {
+  const key=area().key,body=$('#outlook');body.replaceChildren();
+  const rows=DATA.regions.filter(r=>r.country===$('#country').value).sort((a,b)=>b.forecastRain-a.forecastRain);
+  for(const r of rows){
+    const tr=body.insertRow(),button=document.createElement('button');
+    if(r.key===key)tr.className='selected';
+    button.type='button';button.textContent=r.key.startsWith('Overall ')?r.country+' overall':r.region;
+    button.onclick=()=>{$('#region').value=r.key;render();};
+    tr.insertCell().append(button);
+    for(const v of [fmt(r.forecastRain),fmt(r.avgTemperature),r.avgSoil?.toFixed(3)??'—'])tr.insertCell().textContent=v;
+    const wet=r.forecastRain>180,dry=r.avgSoil!=null&&r.avgSoil<.25;
+    const signal=document.createElement('span');signal.className='signal '+(wet?'wet':dry?'watch':'normal');
+    signal.textContent=wet?'High rain':dry?'Dry watch':'Balanced';tr.insertCell().append(signal);
+  }
+}
+function render(){drawDailyCharts();drawSeasons();drawCumulative();drawOutlook();}
+async function init() {
+  $('#overviewSource').onchange=event=>location.assign(event.target.value);
+  const response=await fetch('/api/data');
+  if(!response.ok)throw new Error('Regional weather is unavailable.');
+  DATA=await response.json();
+  $('#coverage').textContent='Actuals through '+DATA.lastActual+' · Forecast to '+DATA.forecastEnd;
+  const countries=[...new Set(DATA.regions.map(r=>r.country))].sort();
+  $('#country').replaceChildren(...countries.map(v=>new Option(v,v)));
+  populateRegions();
+  $('#country').onchange=()=>{populateRegions();render();};
+  $('#region').onchange=render;
+  const current=+DATA.lastActual.slice(0,4);
+  const years=[...new Set(DATA.weekly.filter(r=>r.type==='historical_actual'&&r.year>=2000&&r.year<current).map(r=>r.year))].sort((a,b)=>a-b);
+  for(const id of ['baselineStart','baselineEnd']){
+    const select=$('#'+id);select.replaceChildren(...years.map(y=>new Option(y,y)));
+    select.value=id==='baselineEnd'?years.at(-1):Math.max(years[0],years.at(-1)-9,+DATA.soilHistoryStart.slice(0,4));
+    select.onchange=()=>{
+      if(+$('#baselineStart').value>+$('#baselineEnd').value)$('#'+(id==='baselineStart'?'baselineEnd':'baselineStart')).value=select.value;
+      drawSeasons();
+    };
+  }
+  $('#cycleMonth').replaceChildren(...CumulativeChart.months.map((m,i)=>new Option(m,i+1)));
+  $('#cycleMonth').value='7';$('#cycleMonth').onchange=drawCumulative;
+  setupDates();setupSoilDepth(()=>{drawDailyCharts();drawSeasons();});
+  const forecast=DATA.rainDaily.filter(r=>r.type==='forecast').map(r=>r.date).sort();
+  $('#outlookDates').textContent=forecast.length?forecast[0]+' – '+forecast.at(-1):'';
+  render();
+  let redraw;
+  window.addEventListener('resize',()=>{clearTimeout(redraw);redraw=setTimeout(()=>{drawDailyCharts();drawSeasons();drawCumulative();},100);});
+  try {cumulativeData=await CumulativeChart.readDataset('regional');drawCumulative();}
+  catch(error){$('#cumChart').textContent='Cumulative rainfall unavailable · '+error.message;}
+}
+init().catch(error=>{const box=$('#error');box.hidden=false;box.textContent=error.message;});

@@ -1,4 +1,45 @@
 /* Seasonal comparison charts shared by the weekly and monthly views. */
+let selectedSoilData;
+
+function soilChartData() {
+  return selectedSoilData || DATA;
+}
+
+function soilDepthLabel() {
+  return (soilChartData().soilDepthCm || '28-100').replace('-', '–') + ' cm';
+}
+
+function setupSoilDepth(render) {
+  const control = document.querySelector('#soilDepth');
+  if (!control) return;
+  const status = document.querySelector('#soilDepthStatus');
+  const loaded = new Map([[DATA.soilDepthCm || '28-100', DATA]]);
+  control.addEventListener('change', async () => {
+    const depth = control.value;
+    control.disabled = true;
+    status.textContent = '';
+    try {
+      if (!loaded.has(depth)) {
+        status.textContent = 'Loading soil moisture…';
+        const response = await fetch('/api/data?soil_depth=' + encodeURIComponent(depth));
+        const payload = await response.json();
+        if (!response.ok || payload.soilDepthCm !== depth) {
+          throw new Error('Soil moisture data is unavailable for this depth.');
+        }
+        loaded.set(depth, payload);
+      }
+      selectedSoilData = loaded.get(depth);
+      status.textContent = '';
+      render();
+    } catch (error) {
+      control.value = soilChartData().soilDepthCm || '28-100';
+      status.textContent = error.message;
+    } finally {
+      control.disabled = false;
+    }
+  });
+}
+
 function isoWeek(dateText) {
   const d = new Date(`${dateText}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
@@ -7,10 +48,10 @@ function isoWeek(dateText) {
 }
 
 function currentBuckets(region, period, metric) {
-  const year = Number(DATA.lastActual.slice(0, 4));
+  const year = period === 'week' ? isoWeek(DATA.lastActual).year : Number(DATA.lastActual.slice(0, 4));
   const buckets = new Map();
   const source = metric === 'rain' ? (DATA.rainDaily || DATA.daily) :
-    metric === 'soil' ? (DATA.soilDaily || DATA.daily) : (DATA.temperatureDaily || DATA.daily);
+    metric === 'soil' ? (soilChartData().soilDaily || soilChartData().daily) : (DATA.temperatureDaily || DATA.daily);
   for (const row of source) {
     if (row.region !== region) continue;
     const key = period === 'week' ? isoWeek(row.date) : {year: Number(row.date.slice(0, 4)), week: Number(row.date.slice(5, 7))};
@@ -34,7 +75,8 @@ function currentBuckets(region, period, metric) {
 
 function baselineBuckets(region, metric, period, start, end) {
   const buckets = new Map();
-  const source = period === 'week' ? DATA.weekly : DATA.monthly;
+  const data = metric === 'soil' ? soilChartData() : DATA;
+  const source = period === 'week' ? data.weekly : data.monthly;
   for (const row of source) {
     if (row.region !== region || row.type === 'forecast' || row[metric] == null) continue;
     const year = period === 'week' ? row.year : Number(row.month.slice(0, 4));
@@ -78,8 +120,7 @@ function seasonalRows(region, metric, period, start, end) {
   });
 }
 
-function seasonalCutoff(period) {
-  const last = DATA.lastActual;
+function seasonalCutoff(period, last = DATA.lastActual) {
   if (period === 'week') {
     const info = isoWeek(last);
     const completedDays = ((new Date(`${last}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
@@ -125,12 +166,19 @@ function renderSeasonalChart(period, metric, target, unit, options = {}) {
   const prefix = period === 'week' ? 'baseline' : 'monthlyBaseline';
   const start = options.start ?? Number($(`#${prefix}Start`).value);
   const end = options.end ?? Number($(`#${prefix}End`).value);
-  const currentYear = Number(DATA.lastActual.slice(0, 4));
-  const rows = seasonalRows(region, metric, period, start, end);
-  const values = rows.flatMap(r => [r.current, r.min, r.max]).filter(v => v != null);
+  const currentYear = period === 'week' ? isoWeek(DATA.lastActual).year : Number(DATA.lastActual.slice(0, 4));
+  const rows = options.rows ?? seasonalRows(region, metric, period, start, end);
+  const comparisons = options.comparisons || [];
+  const showHistory = options.showHistory !== false;
+  const values = rows.flatMap(r => showHistory ? [r.current, r.min, r.max, r.inhouse?.value] : [r.current, r.inhouse?.value]).filter(v => v != null);
+  for (const line of comparisons) values.push(...line.weeks.values());
   if (!values.length) { $(target).textContent = 'No data for this selection.'; return; }
 
-  const W = 700, H = 230, left = 46, right = 16, top = 14, bottom = 31;
+  const plot = $(target);
+  const W = options.compact ? Math.max(150, plot.clientWidth) : 700;
+  const H = options.compact ? Math.max(80, plot.clientHeight) : 230;
+  const left = options.compact ? 29 : 46, right = options.compact ? 12 : 16;
+  const top = options.compact ? 9 : 14, bottom = options.compact ? 18 : 31;
   const count = period === 'week' ? 53 : 12;
   const low = metric === 'soil' ? Math.floor(Math.min(...values) * 100) / 100 :
     metric === 'temperature' ? Math.floor(Math.min(...values) - 1) : 0;
@@ -146,25 +194,42 @@ function renderSeasonalChart(period, metric, target, unit, options = {}) {
     svg += `<line class="gridline" x1="${left}" y1="${yy}" x2="${W - right}" y2="${yy}"/>`;
     svg += `<text class="axis" x="2" y="${yy + 4}">${metric === 'soil' ? value.toFixed(2) : metric === 'temperature' ? value.toFixed(1) : Math.round(value)}</text>`;
   }
-  svg += bandPaths(rows, x, y);
-  svg += `<path class="average-line" d="${segmentedPath(rows, 'average', x, y)}"/>`;
-  svg += `<path class="current-line" d="${segmentedPath(rows, 'current', x, y)}"/>`;
-  for (const row of rows) {
-    if (row.average != null) svg += `<circle class="average-dot" cx="${x(row.index)}" cy="${y(row.average)}" r="${period === 'week' ? 2.3 : 3}"/>`;
-    if (row.current != null) svg += `<circle class="current-dot" cx="${x(row.index)}" cy="${y(row.current)}" r="${period === 'week' ? 3.4 : 4.2}"/>`;
+  if (showHistory) svg += bandPaths(rows, x, y);
+  for (const line of comparisons) {
+    const points = rows.map(row => ({index: row.index, value: line.weeks.get(row.index)}));
+    svg += `<path class="comparison-year" data-year="${line.year}" stroke="${line.color}" fill="none" d="${segmentedPath(points, 'value', x, y)}"/>`;
   }
-  if (period === 'week') {
-    const cutoffX = x(seasonalCutoff(period));
+  if (showHistory) svg += `<path class="average-line" d="${segmentedPath(rows, 'average', x, y)}"/>`;
+  if (options.combined) {
+    // Style each segment by its destination week, including the transition into forecast.
+    for (const [i, row] of rows.entries()) {
+      const last = rows[i - 1];
+      if (row.current != null && last?.current != null)
+        svg += `<path class="current-line${row.forecastDays ? ' outlook-line' : ''}" d="M${x(last.index)},${y(last.current)} L${x(row.index)},${y(row.current)}"/>`;
+      if (!row.inhouse) continue;
+      const point = row.inhouse;
+      if (last?.inhouse)
+        svg += `<path class="estate-line${point.forecastDays ? ' outlook-line' : ''}" d="M${x(last.index)},${y(last.inhouse.value)} L${x(row.index)},${y(point.value)}"/>`;
+    }
+  } else {
+    svg += `<path class="current-line" d="${segmentedPath(rows, 'current', x, y)}"/>`;
+  }
+  const cutoff = options.cutoff === undefined ? DATA.lastActual : options.cutoff;
+  if (period === 'week' && cutoff && isoWeek(cutoff).year === currentYear) {
+    const cutoffX = x(seasonalCutoff(period, cutoff));
     svg += `<line class="cutoff-line" x1="${cutoffX}" y1="${top}" x2="${cutoffX}" y2="${H - bottom}"/>`;
-    const labelX = Math.min(cutoffX + 5, W - 90);
-    svg += `<text class="cutoff-label" x="${labelX}" y="${top + 11}">${DATA.lastActual}</text>`;
+    if (!options.compact) {
+      const labelX = Math.min(cutoffX + 5, W - 90);
+      svg += `<text class="cutoff-label" x="${labelX}" y="${top + 11}">${cutoff}</text>`;
+    }
   }
   const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   if (period === 'week') {
-    [1,5,9,13,17,21,25,29,33,37,41,45,49,53].forEach(i => {
+    (options.compact ? [1,13,26,39,53] : [1,5,9,13,17,21,25,29,33,37,41,45,49,53]).forEach(i => {
       svg += `<text class="axis" text-anchor="middle" x="${x(i)}" y="${H - 7}">W${i}</text>`;
     });
   } else months.forEach((m, i) => {
+    if (options.compact && i % 3 !== 0) return;
     svg += `<text class="axis" text-anchor="middle" x="${x(i + 1)}" y="${H - 7}">${m}</text>`;
   });
   svg += '</svg>';
@@ -186,11 +251,21 @@ function renderSeasonalChart(period, metric, target, unit, options = {}) {
       `${row.actualDays && row.forecastDays ? ' + ' : ''}` +
       `${row.forecastDays ? `${row.forecastDays} forecast day${row.forecastDays === 1 ? '' : 's'}` : ''}`;
     const number = value => value == null ? 'No data' : `${metric === 'soil' ? value.toFixed(3) : fmt(value)} ${unit}`;
-    return `<strong>${label}</strong><span>${sourceLabel} <b>${number(row.current)}</b></span><small>${composition}</small>` +
-      `<span>Baseline average <b>${number(row.average)}</b></span>` +
+    const regional = options.estateOnly ? '' :
+      `<span>${options.combined ? 'Open-Meteo · ' : ''}${sourceLabel} <b>${number(row.current)}</b></span><small>${composition}</small>`;
+    const point = row.inhouse;
+    const plantation = point ? `<span>Inhouse · ${currentYear} <b>${number(point.value)}</b></span>` +
+      `<small>${point.start}–${point.end} · ${point.estates}/${options.estateCount} estates<br>` +
+      `Estate-days: ${point.sapDays} SAP · ${point.externalDays} external actual · ${point.forecastDays} forecast</small>` :
+      options.estateCount ? '<small>Inhouse: no complete estate week</small>' : '';
+    const historical = comparisons.length ? `<small>${options.historySource} · comparison years</small>` +
+      `<div class="${comparisons.length > 5 ? 'hover-year-grid' : ''}">` +
+      comparisons.map(line => `<span>${line.year} <b>${number(line.weeks.get(row.index))}</b></span>`).join('') + '</div>' : '';
+    return `<strong>${label}</strong>${regional}${plantation}${historical}` + (showHistory ?
+      `<span>${options.historySource ? options.historySource + ' historical mean' : 'Baseline average'} <b>${number(row.average)}</b></span>` +
       `<span>Minimum <b>${number(row.min)}</b></span><small>Year: ${row.minYears.join(', ') || 'No data'}</small>` +
       `<span>Maximum <b>${number(row.max)}</b></span><small>Year: ${row.maxYears.join(', ') || 'No data'}</small>` +
-      `<small>Baseline ${start}–${end}</small>`;
+      `<small>Baseline ${start}–${end}</small>` : '');
   });
 }
 
@@ -208,6 +283,8 @@ function drawSeasonality() {
   $('#baselineRangeLabel').textContent = `${weeklyStart}–${weeklyEnd} min–max`;
   $('#monthlyBaselineAvgLabel').textContent = `${monthlyStart}–${monthlyEnd} average`;
   $('#monthlyBaselineRangeLabel').textContent = `${monthlyStart}–${monthlyEnd} min–max`;
+  $('#weeklySoilTitle').textContent = `Weekly soil moisture · ${soilDepthLabel()} (m³/m³)`;
+  $('#monthlySoilTitle').textContent = `Monthly soil moisture · ${soilDepthLabel()} (m³/m³)`;
   renderSeasonalChart('week', 'rain', '#seasonRain', 'mm');
   renderSeasonalChart('week', 'soil', '#seasonSoil', 'm³/m³');
   renderSeasonalChart('month', 'rain', '#monthRain', 'mm');
