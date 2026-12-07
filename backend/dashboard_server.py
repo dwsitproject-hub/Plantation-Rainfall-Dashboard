@@ -54,7 +54,7 @@ PUBLIC_PATHS = {"/login.html", "/css/login.css", "/js/login.js", "/api/login", "
                 # DWS Hub SDK: loaded on every page, the sign-in page included.
                 "/js/hub_sdk.js", "/api/hub-sdk/config"}
 ANY_SIGNED_IN = "signed_in"
-ALL_REGIONS_APIS = {"/api/cumulative-daily", "/api/cumulative-rainfall", "/api/forecast-changes", "/api/last-week-forecast-accuracy"}
+ALL_REGIONS_APIS = {"/api/cumulative-rainfall", "/api/forecast-changes", "/api/last-week-forecast-accuracy"}
 ADMIN_USER_PATH = re.compile(r"^/api/admin/users/(\d+)(/password)?$")
 MAX_BODY_BYTES = 16 * 1024
 # Marks one automatic restart of a Hub sign-in, so an unknown state cannot loop.
@@ -345,7 +345,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.redirect(auth.home_path(user))
         if path in ("/admin", "/admin/"):
             return self.redirect("/admin/users.html")
-        if path in INHOUSE_DOCUMENTS or path in ("/api/cumulative-daily", "/api/forecast-changes", "/api/last-week-forecast-accuracy"):
+        if path in INHOUSE_DOCUMENTS or path in ("/api/forecast-changes", "/api/last-week-forecast-accuracy"):
             return self.send_cached(*shared_documents()[path])
         if path == "/api/auth/check":
             return self.send_auth_check()
@@ -524,8 +524,6 @@ class Handler(SimpleHTTPRequestHandler):
 def shared_documents() -> dict[str, tuple]:
     """Documents that are the same for every visitor: path -> (cache key, signature, build)."""
     documents = {path: (path, repository.plantation_signature, build) for path, build in INHOUSE_DOCUMENTS.items()}
-    documents["/api/cumulative-daily"] = (
-        "cumulative-daily", cumulative_rainfall_data.data_signature, cumulative_rainfall_data.build_cumulative_daily)
     documents["/api/forecast-changes"] = ("forecast-changes", repository.weather_signature, build_forecast_changes)
     # The compared week depends on today's date.
     documents["/api/last-week-forecast-accuracy"] = (

@@ -23,7 +23,7 @@ function seriesPath(rows,field,x,y){let connected=false;return rows.map((row,ind
 function showTip(event,row){tip.innerHTML=`<strong>${dateLabel(row.date)}</strong><span>Actual: ${row.actual==null?'—':fmt(row.actual)+' mm'}</span><span>Forecast: ${row.forecast==null?'—':fmt(row.forecast)+' mm'}</span>`;tip.classList.add('show');tip.style.left=Math.max(10,Math.min(innerWidth-tip.offsetWidth-10,event.clientX+14))+'px';tip.style.top=Math.max(10,Math.min(innerHeight-tip.offsetHeight-10,event.clientY-tip.offsetHeight-12))+'px'}
 
 function renderChart(region){
-  const chart=$('#dailyChart'),rows=region.daily,W=Math.max(250,chart.clientWidth),H=chart.clientHeight,p={l:32,r:25,t:18,b:34},iw=W-p.l-p.r,ih=H-p.t-p.b;
+  const chart=$('#dailyChart'),rows=region.daily,W=700,H=340,p={l:48,r:15,t:18,b:43},iw=W-p.l-p.r,ih=H-p.t-p.b;
   const values=rows.flatMap(row=>[row.actual,row.forecast]).filter(value=>value!=null),ceiling=Math.max(5,...values)*1.15;
   const x=index=>p.l+index/6*iw,y=value=>p.t+ih-value/ceiling*ih;
   let svg=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">`;
@@ -66,10 +66,6 @@ async function init(){
     select.innerHTML=DATA.regions.map(row=>`<option value="${escapeHtml(row.key)}">${escapeHtml(row.key.startsWith('Overall ')?row.region:`${row.region}, ${row.country}`)}</option>`).join('');
     select.value=DATA.regions.find(row=>row.key==='Overall Indonesia'&&row.forecast!=null)?.key||DATA.regions.find(row=>row.forecast!=null)?.key||DATA.regions[0]?.key;
     select.onchange=renderSelected;
-    new ResizeObserver(() => {
-      const region = DATA.regions.find(row => row.key === select.value);
-      if (region) renderChart(region);
-    }).observe($('#dailyChart'));
     $('#accuracyTable').onclick=event=>{const button=event.target.closest('[data-key]');if(button){select.value=button.dataset.key;select.dispatchEvent(new Event('change',{bubbles:true}))}};
     renderSelected();
   }catch(error){$('#coverage').textContent='Data unavailable';$('#error').hidden=false;$('#error').textContent=`Last-week comparison could not be loaded: ${error.message}`}

@@ -1,14 +1,37 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Last week accuracy · Regional Rainfall</title>
-<link rel="stylesheet" href="/css/dashboard.css"><link rel="stylesheet" href="/css/sidebar.css"><link rel="stylesheet" href="/css/regional_reports.css">
-<script src="/js/hub_sdk.js"></script></head><body class="regional-report">
-<header><div><p class="eyebrow">All Regions / Rainfall</p><h1>Last week accuracy</h1></div><div class="header-meta" id="coverage" role="status">Loading rainfall data…</div></header>
-<main><section class="filters"><label>Region<select id="regionSelect"></select></label><p id="periodNote"></p></section>
-<p class="notice" id="overallNote" hidden></p>
-<div class="detail-grid">
-<section class="report-card"><h2>Weekly totals <small>mm</small></h2><div class="table-wrap" tabindex="0" role="region" aria-label="Weekly totals by region"><table><thead><tr><th>Region</th><th>Actual</th><th>Forecast</th><th>Error %</th></tr></thead><tbody id="accuracyTable"></tbody></table></div></section>
-<section class="report-card plot-card"><h2 id="chartTitle">Daily rainfall</h2><div class="series"><span>Actual</span><span>Forecast</span></div><div class="line-plot" id="dailyChart" role="img" aria-labelledby="chartTitle"></div><p id="chartNote" class="footnote"></p></section>
-</div><p class="footnote">Error compares forecast minus actual as a percentage of actual rainfall. Positive values indicate a wetter forecast.</p>
-<div id="error" class="error" role="alert" hidden></div></main>
-<script src="/js/sidebar.js"></script><script src="/js/last_week_accuracy.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Last week rainfall accuracy · Plantation Weather Monitor</title>
+  <meta name="description" content="Last completed week's actual cumulative rainfall compared with its start-of-week forecast.">
+  <link rel="stylesheet" href="/css/dashboard.css?v=20261005-accuracy">
+  <link rel="stylesheet" href="/css/rainfall_summary.css?v=20261005-accuracy">
+  <link rel="stylesheet" href="/css/sidebar.css?v=20261028-collapse">
+  <link rel="stylesheet" href="/css/last_week_accuracy.css?v=20261007b">
+<script src="/js/hub_sdk.js"></script></head>
+<body>
+  <header><div><p class="eyebrow">Rainfall intelligence</p><h1>Last week: actual vs forecast</h1></div><div class="header-meta"><span class="live-dot"></span><span id="coverage">Loading archived forecast…</span></div></header>
+  <main class="summary-main accuracy-main">
+    <section class="summary-intro"><div><p class="eyebrow">Forecast accuracy</p><p id="periodNote">Finding the last completed Monday–Sunday week…</p></div></section>
+    <div id="overallNote" class="accuracy-availability" hidden></div>
+    <div class="accuracy-grid">
+      <section class="panel summary-table-panel accuracy-table-panel" aria-label="Last week rainfall by region">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Region</th><th>Actual (mm)</th><th>Forecast (mm)</th><th>Error %</th></tr></thead>
+          <tbody id="accuracyTable"></tbody>
+        </table></div>
+      </section>
+      <section class="panel accuracy-chart-panel" aria-label="Daily rainfall comparison">
+        <div class="accuracy-chart-head"><div><p class="eyebrow">Seven-day detail</p><h2 id="chartTitle">Actual vs forecast (mm/day)</h2></div><label><span>Region</span><select id="regionSelect"></select></label></div>
+        <div class="accuracy-legend"><span><i class="actual-line"></i>Actual</span><span><i class="forecast-line"></i>Forecast</span></div>
+        <div id="dailyChart" class="accuracy-chart" role="img" aria-label="Daily actual and forecast rainfall"></div>
+        <p id="chartNote" class="accuracy-chart-note"></p>
+      </section>
+    </div>
+    <p class="accuracy-note">Error % = (forecast − actual) ÷ actual × 100. Positive means the forecast was too wet; negative means it was too dry.</p>
+    <div id="error" class="error" hidden></div>
+  </main>
+  <footer>Data: Open-Meteo • Forecast is the latest archived run available on or before the start of the completed week</footer>
+  <script src="/js/sidebar.js?v=20261102-comparison"></script><script src="/js/last_week_accuracy.js?v=20261007b"></script>
+</body>
+</html>

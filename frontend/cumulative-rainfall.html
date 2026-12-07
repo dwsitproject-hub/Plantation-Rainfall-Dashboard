@@ -2,41 +2,31 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Cumulative Rainfall · Plantation Weather</title>
-  <link rel="stylesheet" href="/css/dashboard.css"><link rel="stylesheet" href="/css/seasonality.css">
-  <link rel="stylesheet" href="/css/seasonality_overview.css"><link rel="stylesheet" href="/css/sidebar.css">
-  <link rel="stylesheet" href="/css/rainfall_seasonality.css"><link rel="stylesheet" href="/css/cumulative_rainfall.css">
+  <title>Cumulative rainfall · Plantation Weather Monitor</title>
+  <meta name="description" content="Weekly cumulative rainfall with actual, forecast, and historical min-max ranges.">
+  <link rel="stylesheet" href="/css/dashboard.css?v=20261002-cumulative">
+  <link rel="stylesheet" href="/css/seasonality.css?v=20260917-overviews">
+  <link rel="stylesheet" href="/css/sidebar.css?v=20261028-collapse">
+  <link rel="stylesheet" href="/css/cumulative_rainfall.css?v=20261005-weekly">
 <script src="/js/hub_sdk.js"></script></head>
-<body data-period="week" class="combined-seasonality">
-  <header><div><p class="eyebrow">All Regions / Rainfall</p><h1>Cumulative Rainfall</h1></div>
-    <div class="header-meta" id="coverage" role="status">Loading regional weather…</div></header>
-  <main class="overview-main">
-    <section class="panel season-filters" aria-label="Seasonality filters">
-      <label>Data<select id="source"><option value="regional">All regions</option><option value="inhouse" hidden data-requires-section="inhouse">Inhouse plantation</option></select></label>
-      <label>Country<select id="country"></select></label>
-      <label>Region<select id="region" disabled></select></label>
+<body>
+  <header><div><p class="eyebrow">Rainfall intelligence</p><h1>Cumulative rainfall</h1></div><div class="header-meta"><span class="live-dot"></span><span id="coverage">Loading rainfall data…</span></div></header>
+  <main class="cumulative-main">
+    <section class="cumulative-intro"><div><p class="eyebrow">Custom 12-month rainfall period</p><p>Choose the first month of the reporting year. Selecting July starts week 1 on 1 July and compares July–June periods across the selected historical years. The current line shows actual rainfall followed by the available forecast.</p></div></section>
+    <section class="panel cumulative-controls" aria-label="Cumulative rainfall filters">
+      <label>Region<select id="region"></select></label>
       <label>Start month<select id="startMonth"></select></label>
-      <details id="yearComparison">
-        <summary><span>Select years to compare</span><span id="yearCount">None selected</span></summary>
-        <div class="year-menu">
-          <div id="yearOptions" role="group" aria-label="Comparison years"></div>
-          <button type="button" id="clearYears" disabled>Clear selection</button>
-        </div>
-      </details>
-      <div class="history-filters">
-        <label class="overlay-switch"><input type="checkbox" id="showHistory" checked aria-controls="historyWindow"> Add historical min, max, average (Shaded Area)</label>
-        <div id="historyWindow">
-          <label>History from<select id="overviewStart"></select></label>
-          <label>History to<select id="overviewEnd"></select></label>
-        </div>
-      </div>
+      <label>Historical from<select id="baselineStart"></select></label>
+      <label>Historical to<select id="baselineEnd"></select></label>
     </section>
-    <p class="season-method" id="method"></p>
-    <nav id="areaTrail" aria-label="Cumulative rainfall navigation"></nav>
-    <div id="regionSections" class="cumulative-grid" tabindex="0" role="region" aria-label="Cumulative rainfall charts"></div><div id="error" class="error" role="alert" hidden></div>
+    <section class="panel cumulative-panel">
+      <div class="panel-head cumulative-head"><div><p class="eyebrow">Weekly accumulated rainfall</p><h2 id="chartTitle">Current period vs historical benchmark (mm)</h2><p id="periodNote" class="period-note"></p></div><div class="legend"><span><i class="actual-key-line"></i>Actual</span><span><i class="forecast-key-line"></i>Forecast</span><span><i class="boundary-key-line"></i>Latest actual</span><span><i class="past-average"></i>Historical average</span><span><i class="past-range"></i>Historical min–max</span></div></div>
+      <div id="cumulativeChart" class="cumulative-chart" role="img" aria-label="Cumulative rainfall chart"></div>
+    </section>
+    <section class="panel period-summary"><div class="panel-head"><div><p class="eyebrow">Historical periods</p><h2>Final 12-month cumulative rainfall (mm)</h2></div></div><div class="table-wrap"><table><thead><tr><th>Period</th><th>Total rainfall</th><th>Vs historical average</th></tr></thead><tbody id="periodTable"></tbody></table></div></section>
+    <div id="error" class="error" hidden></div>
   </main>
-  <footer>Rainfall in millimetres · Comparison years refer to the year the 12-month period starts.</footer>
-  <script src="/js/sidebar.js"></script><script src="/js/rainfall_metrics.js"></script>
-  <script src="/js/year_comparison.js"></script><script src="/js/cumulative_chart.js"></script><script src="/js/cumulative_rainfall.js"></script>
+  <footer>Rainfall: Open-Meteo • Weeks are consecutive seven-day blocks from the selected month’s first day • Incomplete forecast weeks are omitted</footer>
+  <script src="/js/sidebar.js?v=20261102-comparison"></script><script src="/js/cumulative_rainfall.js?v=20261005-weekly"></script>
 </body>
 </html>

@@ -88,11 +88,6 @@ def daily_values(country: str, region: str, *, historical: bool,
     """Require every basket member for an overall daily value."""
     members = MAJOR_PLANTATION_REGIONS[country] if region.startswith("Overall ") else {region}
     days = country_days(country, "historical_actual" if historical else "forecast")
-    return average_member_days(days, members, date_from=date_from)
-
-
-def average_member_days(days: CountryDays, members: set[str], *,
-                        date_from: date | None = None) -> dict[date, float]:
     member_days = [days.get(member, {}) for member in members]
     shared = set.intersection(*(set(values) for values in member_days)) if member_days else set()
     return {
@@ -209,18 +204,3 @@ def build_cumulative_rainfall(region_key: str, start_month: int,
         "currentDays": current_days, "actualOffset": actual_offset,
         "forecastOffset": forecast_offset, "points": points,
     }
-
-
-def build_cumulative_daily() -> dict:
-    """Return daily gauge-independent rainfall for the overview and country cards."""
-    _, snapshot = current_snapshot()
-    areas: dict[str, dict[str, list]] = defaultdict(lambda: {"actual": [], "forecast": []})
-    for (country, data_type), regions in snapshot.items():
-        series = {f"{country}|{region}": {region} for region in regions}
-        series[f"Overall {country}"] = MAJOR_PLANTATION_REGIONS[country]
-        field = "actual" if data_type == "historical_actual" else "forecast"
-        for key, members in series.items():
-            values = average_member_days(regions, members)
-            areas[key][field] = [[day.isoformat(), round(value, 3)]
-                                 for day, value in sorted(values.items())]
-    return {"regions": {key: area for key, area in areas.items() if area["actual"]}}

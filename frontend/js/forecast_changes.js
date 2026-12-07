@@ -26,30 +26,66 @@ function changeText(region) {
 
 function renderTable() {
   const selected = $('#regionSelect').value;
-  const maximum = Math.max(1, ...DATA.regions.map(row => Math.abs(row.delta || 0)));
   let html = '';
   for (const country of ['Indonesia', 'Malaysia', 'Thailand']) {
     html += `<tr class="country-row"><th colspan="5">${country}</th></tr>`;
-    for (const row of DATA.regions.filter(item => item.country === country)) {
-      const tone = row.delta > 0 ? 'wetter' : row.delta < 0 ? 'drier' : '';
-      const bar = row.delta == null ? '' : `<i class="delta-track" aria-hidden="true"><i class="${tone}" style="width:${50 * Math.abs(row.delta) / maximum}%"></i></i>`;
-      const selectedClass = row.key === selected ? 'selected-row' : '';
-      const overall = row.key.startsWith('Overall ') ? 'overall-row' : '';
-      html += `<tr class="${selectedClass} ${overall}"><td><button class="region-button" data-key="${escapeHtml(row.key)}">${escapeHtml(row.region)}</button></td>
-        <td>${fmt(row.previousTotal)}</td><td>${fmt(row.latestTotal)}</td>
-        <td class="${tone}"><div class="delta-cell">${bar}<span>${row.delta > 0 ? '+' : ''}${fmt(row.delta)}</span></div></td>
-        <td>${row.percent > 0 ? '+' : ''}${fmt(row.percent)}${row.percent == null ? '' : '%'}</td></tr>`;
+    for (const region of DATA.regions.filter(row => row.country === country)) {
+      const tone = region.delta > 0 ? 'wetter' : region.delta < 0 ? 'drier' : '';
+      const overall = region.key.startsWith('Overall ') ? 'overall-row' : '';
+      const current = region.key === selected ? 'selected-row' : '';
+      html += `<tr class="${overall} ${current}"><td><button class="region-button" data-key="${escapeHtml(region.key)}">${escapeHtml(region.region)}</button></td>` +
+        `<td>${region.previousTotal == null ? '—' : fmt(region.previousTotal) + ' mm'}</td>` +
+        `<td>${region.latestTotal == null ? '—' : fmt(region.latestTotal) + ' mm'}</td><td class="${tone}">${changeText(region)}</td>` +
+        `<td class="${tone}">${region.percent == null ? '—' : (region.percent > 0 ? '+' : '') + fmt(region.percent) + '%'}</td></tr>`;
     }
   }
   $('#revisionTable').innerHTML = html;
+}
+
+function renderRegionalChart() {
+  const el = $('#changeChart');
+  if (!DATA.previousRun) {
+    el.textContent = 'Regional changes will appear after the next daily forecast update.';
+    return;
+  }
+  const rows = DATA.regions;
+  const maxAbs = Math.max(1, ...rows.map(row => Math.abs(row.delta || 0)));
+  const W = 820, H = Math.max(470, 82 + rows.length * 30), zero = 500, scale = 260 / maxAbs;
+  const chartBottom = H - 38;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Change in regional forecast rainfall in millimeters">`;
+  svg += `<line x1="${zero}" y1="27" x2="${zero}" y2="${chartBottom}" stroke="#a9bbbd" stroke-width="1.4"/>`;
+  svg += `<text x="${zero}" y="17" text-anchor="middle" class="axis">0 mm</text>`;
+  rows.forEach((row, index) => {
+    const y = 34 + index * 30;
+    const width = Math.abs(row.delta || 0) * scale;
+    const x = row.delta < 0 ? zero - width : zero;
+    const fill = row.delta < 0 ? '#cc6670' : '#14a99d';
+    const selected = row.key === $('#regionSelect').value;
+    svg += `<g data-index="${index}"><text x="8" y="${y + 13}" fill="${selected ? '#087d74' : '#38545d'}" font-size="12" font-weight="${selected ? '700' : '400'}">${escapeHtml(row.region)}</text>`;
+    svg += `<rect x="${x}" y="${y}" width="${Math.max(width, 1)}" height="17" rx="3" fill="${fill}"/>`;
+    svg += `<text x="${Math.max(220, Math.min(776, row.delta < 0 ? x - 7 : x + width + 7))}" y="${y + 13}" text-anchor="${row.delta < 0 ? 'end' : 'start'}" fill="${fill}" font-size="11" font-weight="700">${row.delta > 0 ? '+' : ''}${fmt(row.delta)}</text>`;
+    svg += `<rect x="0" y="${y - 4}" width="${W}" height="26" fill="transparent"/></g>`;
+  });
+  svg += `<text x="220" y="${H - 14}" class="axis">Drier than previous run</text><text x="${zero + 18}" y="${H - 14}" class="axis">Wetter than previous run</text></svg>`;
+  el.innerHTML = svg;
+  el.onpointermove = event => {
+    const group = event.target.closest('[data-index]');
+    if (!group) { hideTip(); return; }
+    const row = rows[Number(group.dataset.index)];
+    showTip(event, `<strong>${escapeHtml(row.region)}</strong><span>Previous: ${fmt(row.previousTotal)} mm</span><span>Latest: ${fmt(row.latestTotal)} mm</span><span>Change: ${changeText(row)}</span>`);
+  };
+  el.onpointerleave = hideTip;
+  el.onclick = event => {
+    const group = event.target.closest('[data-index]');
+    if (group) { $('#regionSelect').value = rows[Number(group.dataset.index)].key; $('#regionSelect').dispatchEvent(new Event('change', {bubbles: true})); }
+  };
 }
 
 function renderDailyChart(region) {
   const el = $('#dailyChart');
   const rows = region.daily;
   if (!rows.length) { el.textContent = 'No matching forecast dates are available for this region.'; return; }
-  const W = Math.max(250, el.clientWidth), H = el.clientHeight, left = 28, right = 24, top = 14, bottom = 32;
-  const labelStep = Math.max(1, Math.ceil(rows.length * 42 / (W - left - right)));
+  const W = 820, H = 250, left = 49, right = 18, top = 14, bottom = 36;
   const max = Math.max(5, ...rows.flatMap(row => [row.latest, row.previous].filter(value => value != null))) * 1.12;
   const x = index => left + index / Math.max(1, rows.length - 1) * (W - left - right);
   const y = value => H - bottom - value / max * (H - top - bottom);
@@ -65,7 +101,7 @@ function renderDailyChart(region) {
     const xx = x(index);
     if (row.previous != null) svg += `<circle cx="${xx}" cy="${y(row.previous)}" r="3" fill="#fff" stroke="#d79530" stroke-width="1.5"/>`;
     svg += `<circle cx="${xx}" cy="${y(row.latest)}" r="3.5" fill="#14a99d" stroke="#fff" stroke-width="1"/>`;
-    if (index % labelStep === 0) svg += `<text x="${xx}" y="${H - 13}" text-anchor="middle" class="axis">${row.date.slice(5)}</text>`;
+    svg += `<text x="${xx}" y="${H - 13}" text-anchor="middle" class="axis">${row.date.slice(5)}</text>`;
     svg += `<rect data-index="${index}" x="${xx - (W - left - right) / Math.max(1, rows.length - 1) / 2}" y="${top}" width="${(W - left - right) / Math.max(1, rows.length - 1)}" height="${H - top - bottom}" fill="transparent"/>`;
   });
   svg += '</svg>';
@@ -90,6 +126,7 @@ function renderSelected() {
   $('#windowNote').textContent = `${region.daysCompared} ${DATA.previousRun ? 'matching' : 'available'} forecast dates`;
   $('#dailyTitle').textContent = `${region.region}: daily rainfall forecasts (mm/day)`;
   renderTable();
+  renderRegionalChart();
   renderDailyChart(region);
 }
 
@@ -118,11 +155,6 @@ async function init() {
       select.appendChild(option);
     });
     select.onchange = renderSelected;
-    $('#revisionTable').onclick = event => {
-      const button = event.target.closest('[data-key]');
-      if (button) { select.value = button.dataset.key; renderSelected(); }
-    };
-    new ResizeObserver(() => { if (selectedRegion()) renderDailyChart(selectedRegion()); }).observe($('#dailyChart'));
     renderSelected();
   } catch (error) {
     $('#coverage').textContent = 'Data unavailable';
