@@ -9,7 +9,7 @@
 <main>
 <section class="ov-controls" aria-label="Overview filters">
 <label hidden data-requires-section="inhouse">Data source<select id="overviewSource"><option value="/" selected>All regions</option><option value="/inhouse/">Inhouse plantation</option></select></label><label>Country<select id="country"></select></label><label>Region<select id="region"></select></label>
-<label>Soil moisture depth<select id="soilDepth" disabled><option value="28-100" selected>28–100 cm</option></select></label>
+<label>Soil moisture depth<select id="soilDepth"><option value="0-7">0–7 cm</option><option value="7-28">7–28 cm</option><option value="28-100" selected>28–100 cm</option></select></label>
 <fieldset><legend>Seasonality history</legend><label>From<select id="baselineStart"></select></label><label>To<select id="baselineEnd"></select></label></fieldset>
 <span id="soilDepthStatus" role="status"></span></section>
 <div id="error" class="error" role="alert" hidden></div>

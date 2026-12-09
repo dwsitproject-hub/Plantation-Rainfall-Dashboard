@@ -15,10 +15,11 @@ from typing import Any, Iterable, Iterator
 
 from psycopg2.extras import execute_values
 
+from backend.all_regions.soil_moisture_common import SOIL_METRICS
 from backend.database.db import connect, transaction
 
 
-METRIC_FIELDS = ("rainfall_mm", "temperature_mean_c", "soil_moisture_m3_m3")
+METRIC_FIELDS = ("rainfall_mm", "temperature_mean_c", *SOIL_METRICS.values())
 SAP_COLUMNS = (
     "plant", "posting_date", "measurement_tool", "administrator", "rainy_day",
     "number_of_rain_events", "morning_rainfall_measurement",
@@ -197,22 +198,34 @@ def _weather_values(cursor, metric: str, data_type: str, rows: Iterable[dict]) -
 def replace_weather(metric: str, data_type: str, rows: Iterable[dict],
                     *, date_from: str | None = None, date_to: str | None = None) -> int:
     """Atomically replace one metric/data-type slice (optionally a date range)."""
+    return replace_weather_metrics(data_type, {metric: rows}, date_from=date_from, date_to=date_to)
+
+
+def replace_weather_metrics(data_type: str, rows_by_metric: dict[str, Iterable[dict]],
+                            *, date_from: str | None = None, date_to: str | None = None) -> int:
+    """Replace the requested metric slices in one transaction."""
+    written = 0
     with transaction() as cursor:
-        values = _weather_values(cursor, metric, data_type, rows)
         scope = ["metric = %s", "data_type = %s"]
-        parameters: list[Any] = [metric, data_type]
+        bounds: list[str] = []
         if date_from:
-            scope.append("obs_date >= %s"); parameters.append(date_from)
+            scope.append("obs_date >= %s")
+            bounds.append(date_from)
         if date_to:
-            scope.append("obs_date <= %s"); parameters.append(date_to)
-        cursor.execute(f"DELETE FROM weather_daily WHERE {' AND '.join(scope)}", parameters)
-        execute_values(cursor, """
-            INSERT INTO weather_daily (region_id, metric, obs_date, data_type, value, latitude,
-                longitude, soil_depth_cm, method, source, retrieved_at)
-            VALUES %s
-        """, values, page_size=5000)
+            scope.append("obs_date <= %s")
+            bounds.append(date_to)
+        for metric, rows in rows_by_metric.items():
+            values = _weather_values(cursor, metric, data_type, rows)
+            cursor.execute(f"DELETE FROM weather_daily WHERE {' AND '.join(scope)}",
+                           [metric, data_type, *bounds])
+            execute_values(cursor, """
+                INSERT INTO weather_daily (region_id, metric, obs_date, data_type, value, latitude,
+                    longitude, soil_depth_cm, method, source, retrieved_at)
+                VALUES %s
+            """, values, page_size=5000)
+            written += len(values)
         _bump_version(cursor, "weather")
-    return len(values)
+    return written
 
 
 def upsert_weather(metric: str, data_type: str, rows: Iterable[dict]) -> int:

@@ -30,7 +30,8 @@ import psycopg2.errors
 from backend import config
 from backend.all_regions import cumulative_rainfall_data
 from backend.all_regions.cumulative_rainfall_data import build_cumulative_rainfall
-from backend.all_regions.dashboard_payload import load_payload, payload_bytes
+from backend.all_regions.dashboard_payload import build_soil_depth_payload, load_payload, payload_bytes
+from backend.all_regions.soil_moisture_common import SOIL_DEPTH_CM, SOIL_METRICS
 from backend.all_regions.forecast_changes import build_forecast_changes, build_last_week_accuracy
 from backend.auth import service as auth
 from backend.auth import sso
@@ -383,6 +384,12 @@ class Handler(SimpleHTTPRequestHandler):
                                     cumulative_rainfall_data.data_signature,
                                     lambda: build_cumulative_rainfall(*params))
         if path == "/api/data":
+            depth = parse_qs(url.query).get("soil_depth", [SOIL_DEPTH_CM])[0]
+            if depth not in SOIL_METRICS:
+                return self.send_json(400, {"error": "Unknown soil moisture depth."})
+            if depth != SOIL_DEPTH_CM:
+                return self.send_cached(f"soil-depth:{depth}", repository.weather_signature,
+                                        lambda: build_soil_depth_payload(depth))
             try:
                 body, compressed = payload_bytes()
                 return self.send_json(200, body, gzip_body=compressed)

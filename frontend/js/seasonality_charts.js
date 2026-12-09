@@ -24,7 +24,7 @@ function setupSoilDepth(render) {
         const response = await fetch('/api/data?soil_depth=' + encodeURIComponent(depth));
         const payload = await response.json();
         if (!response.ok || payload.soilDepthCm !== depth) {
-          throw new Error('Soil moisture data is unavailable for this depth.');
+          throw new Error(payload.error || 'Soil moisture data is unavailable for this depth.');
         }
         loaded.set(depth, payload);
       }

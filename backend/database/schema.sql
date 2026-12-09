@@ -90,6 +90,20 @@ CREATE TABLE IF NOT EXISTS weather_daily (
     CONSTRAINT ck_weather_daily_metric    CHECK (metric IN ('rainfall_mm', 'temperature_mean_c', 'soil_moisture_m3_m3')),
     CONSTRAINT ck_weather_daily_data_type CHECK (data_type IN ('historical_actual', 'forecast'))
 );
+-- Upgrade existing installations without rewriting or re-keying the 28–100 cm rows.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'weather_daily'::regclass AND conname = 'ck_weather_daily_metric'
+    ) THEN
+        ALTER TABLE weather_daily DROP CONSTRAINT ck_weather_daily_metric,
+            ADD CONSTRAINT ck_weather_daily_metric_v2 CHECK (metric IN (
+                'rainfall_mm', 'temperature_mean_c', 'soil_moisture_m3_m3',
+                'soil_moisture_0_7_m3_m3', 'soil_moisture_7_28_m3_m3'
+            ));
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS ix_weather_daily_metric_type_date ON weather_daily (metric, data_type, obs_date);
 
 -- Archive of every rainfall forecast run, used for run-to-run revisions and
