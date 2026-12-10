@@ -30,7 +30,8 @@ import psycopg2.errors
 from backend import config
 from backend.all_regions import cumulative_rainfall_data
 from backend.all_regions.cumulative_rainfall_data import build_cumulative_rainfall
-from backend.all_regions.dashboard_payload import load_payload, payload_bytes
+from backend.all_regions.dashboard_payload import build_soil_depth_payload, load_payload, payload_bytes
+from backend.all_regions.soil_moisture_common import SOIL_DEPTH_CM, SOIL_METRICS
 from backend.all_regions.forecast_changes import build_forecast_changes, build_last_week_accuracy
 from backend.auth import service as auth
 from backend.auth import sso
@@ -54,7 +55,7 @@ PUBLIC_PATHS = {"/login.html", "/css/login.css", "/js/login.js", "/api/login", "
                 # DWS Hub SDK: loaded on every page, the sign-in page included.
                 "/js/hub_sdk.js", "/api/hub-sdk/config"}
 ANY_SIGNED_IN = "signed_in"
-ALL_REGIONS_APIS = {"/api/cumulative-rainfall", "/api/forecast-changes", "/api/last-week-forecast-accuracy"}
+ALL_REGIONS_APIS = {"/api/cumulative-daily", "/api/cumulative-rainfall", "/api/forecast-changes", "/api/last-week-forecast-accuracy"}
 ADMIN_USER_PATH = re.compile(r"^/api/admin/users/(\d+)(/password)?$")
 MAX_BODY_BYTES = 16 * 1024
 # Marks one automatic restart of a Hub sign-in, so an unknown state cannot loop.
@@ -345,7 +346,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.redirect(auth.home_path(user))
         if path in ("/admin", "/admin/"):
             return self.redirect("/admin/users.html")
-        if path in INHOUSE_DOCUMENTS or path in ("/api/forecast-changes", "/api/last-week-forecast-accuracy"):
+        if path in INHOUSE_DOCUMENTS or path in ("/api/cumulative-daily", "/api/forecast-changes", "/api/last-week-forecast-accuracy"):
             return self.send_cached(*shared_documents()[path])
         if path == "/api/auth/check":
             return self.send_auth_check()
@@ -383,6 +384,12 @@ class Handler(SimpleHTTPRequestHandler):
                                     cumulative_rainfall_data.data_signature,
                                     lambda: build_cumulative_rainfall(*params))
         if path == "/api/data":
+            depth = parse_qs(url.query).get("soil_depth", [SOIL_DEPTH_CM])[0]
+            if depth not in SOIL_METRICS:
+                return self.send_json(400, {"error": "Unknown soil moisture depth."})
+            if depth != SOIL_DEPTH_CM:
+                return self.send_cached(f"soil-depth:{depth}", repository.weather_signature,
+                                        lambda: build_soil_depth_payload(depth))
             try:
                 body, compressed = payload_bytes()
                 return self.send_json(200, body, gzip_body=compressed)
@@ -524,6 +531,8 @@ class Handler(SimpleHTTPRequestHandler):
 def shared_documents() -> dict[str, tuple]:
     """Documents that are the same for every visitor: path -> (cache key, signature, build)."""
     documents = {path: (path, repository.plantation_signature, build) for path, build in INHOUSE_DOCUMENTS.items()}
+    documents["/api/cumulative-daily"] = (
+        "cumulative-daily", cumulative_rainfall_data.data_signature, cumulative_rainfall_data.build_cumulative_daily)
     documents["/api/forecast-changes"] = ("forecast-changes", repository.weather_signature, build_forecast_changes)
     # The compared week depends on today's date.
     documents["/api/last-week-forecast-accuracy"] = (

@@ -16,16 +16,11 @@
 
   const rainfallLinks = [
     ['/', 'Rainfall overview'],
-    ['/weekly-seasonality.html', 'Weekly seasonality'],
+    ['/weekly-seasonality.html', 'Rainfall seasonality'],
     ['/cumulative-rainfall.html', 'Cumulative rainfall'],
     ['/two-week-comparison.html', 'Historical comparison'],
     ['/last-week-accuracy.html', 'Last week accuracy'],
     ['/forecast-changes.html', 'Forecast changes'],
-  ];
-  const temperatureLinks = [
-    ['/temperature.html', 'Temperature overview'],
-    ['/temperature-weekly-seasonality.html', 'Weekly seasonality'],
-    ['/temperature-historical-comparison.html', 'Historical comparison'],
   ];
   const inhouseLinks = [
     ['/inhouse/?page=overview', 'Rainfall overview'],
@@ -43,7 +38,7 @@
   const sidebar = document.createElement('aside');
   sidebar.className = 'site-sidebar';
   sidebar.setAttribute('aria-label', 'Weather dashboard navigation');
-  sidebar.innerHTML = '<a class="sidebar-brand" href="/"><small>Operations intelligence</small><strong>Plantation Weather</strong></a>';
+  sidebar.innerHTML = '<a class="sidebar-brand" href="/"><small>All Regions</small><strong>Regional Rainfall</strong></a>';
   document.body.prepend(sidebar);
   document.body.classList.add('with-sidebar');
 
@@ -52,37 +47,30 @@
     const isInhouse = path.startsWith('/inhouse/');
     const isAdmin = path.startsWith('/admin/');
     const inhouseOpen = isInhouse;
-    const allRegionsOpen = !isInhouse && !isAdmin && path !== '/account/password.html';
-    const rainfallOpen = rainfallLinks.some(([href]) => isActive(href));
-    const temperatureOpen = temperatureLinks.some(([href]) => isActive(href));
+    const integrated = can('all_regions') && can('inhouse');
+    const inhouseOverview = integrated && isInhouse && inhousePage === 'overview' &&
+      path !== '/inhouse/comparison.html';
     const sections = [];
-    if (can('inhouse')) sections.push(`
+    if (can('inhouse') && !integrated) sections.push(`
       <section class="sidebar-section">
         <button class="sidebar-toggle sidebar-section-toggle" type="button" aria-expanded="${inhouseOpen}" aria-controls="inhouseMenu">
           <span>Inhouse Plantation</span><i aria-hidden="true"></i>
         </button>
         <nav id="inhouseMenu" class="sidebar-links sidebar-section-links"${inhouseOpen ? '' : ' hidden'}>${linksHtml(inhouseLinks)}</nav>
       </section>`);
-    if (can('all_regions')) sections.push(`
-      <section class="sidebar-section">
-        <button class="sidebar-toggle sidebar-section-toggle" type="button" aria-expanded="${allRegionsOpen}" aria-controls="allRegionsMenu">
-          <span>All Regions</span><i aria-hidden="true"></i>
-        </button>
-        <div id="allRegionsMenu" class="sidebar-section-body"${allRegionsOpen ? '' : ' hidden'}>
-          <div class="sidebar-category">
-            <button class="sidebar-toggle sidebar-category-toggle" type="button" aria-expanded="${rainfallOpen}" aria-controls="rainfallMenu">
-              <span>Rainfall</span><i aria-hidden="true"></i>
-            </button>
-            <nav id="rainfallMenu" class="sidebar-links"${rainfallOpen ? '' : ' hidden'}>${linksHtml(rainfallLinks)}</nav>
-          </div>
-          <div class="sidebar-category">
-            <button class="sidebar-toggle sidebar-category-toggle" type="button" aria-expanded="${temperatureOpen}" aria-controls="temperatureMenu">
-              <span>Temperature</span><i aria-hidden="true"></i>
-            </button>
-            <nav id="temperatureMenu" class="sidebar-links"${temperatureOpen ? '' : ' hidden'}>${linksHtml(temperatureLinks)}</nav>
-          </div>
-        </div>
-      </section>`);
+    if (can('all_regions')) {
+      const open = inhouseOverview || (!isInhouse && !isAdmin && path !== '/account/password.html');
+      const links = inhouseOverview
+        ? [['/inhouse/?page=overview', 'Rainfall overview'], ...rainfallLinks.slice(1)]
+        : rainfallLinks;
+      sections.push(`
+        <section class="sidebar-section">
+          <button class="sidebar-toggle sidebar-section-toggle" type="button" aria-expanded="${open}" aria-controls="rainfallMenu">
+            <span>Rainfall</span><i aria-hidden="true"></i>
+          </button>
+          <nav id="rainfallMenu" class="sidebar-links"${open ? '' : ' hidden'}>${linksHtml(links)}</nav>
+        </section>`);
+    }
     if (can('user_admin')) sections.push(`
       <section class="sidebar-section">
         <button class="sidebar-toggle sidebar-section-toggle" type="button" aria-expanded="${isAdmin}" aria-controls="adminMenu">
@@ -91,8 +79,12 @@
         <nav id="adminMenu" class="sidebar-links sidebar-section-links"${isAdmin ? '' : ' hidden'}>${linksHtml(adminLinks)}</nav>
       </section>`);
 
+    for (const item of document.querySelectorAll('[data-requires-section]')) {
+      item.hidden = !can(item.dataset.requiresSection);
+    }
+
     sidebar.innerHTML = `
-      <a class="sidebar-brand" href="${me.home}"><small>Operations intelligence</small><strong>Plantation Weather</strong></a>
+      <a class="sidebar-brand" href="${me.home}"><small>All Regions</small><strong>Regional Rainfall</strong></a>
       ${sections.join('')}
       <div class="sidebar-user">
         <strong>${escape(me.fullName)}</strong>
@@ -115,17 +107,38 @@
             sidebar.querySelector(`#${other.getAttribute('aria-controls')}`).hidden = true;
           });
         }
-        if (!expanded && button.classList.contains('sidebar-category-toggle')) {
-          button.closest('.sidebar-section-body').querySelectorAll('.sidebar-category-toggle').forEach(other => {
-            if (other === button) return;
-            other.setAttribute('aria-expanded', 'false');
-            sidebar.querySelector(`#${other.getAttribute('aria-controls')}`).hidden = true;
-          });
-        }
         button.setAttribute('aria-expanded', String(!expanded));
         target.hidden = expanded;
       });
     });
+
+    if (integrated) {
+      const seasonalityPath = '/weekly-seasonality.html';
+      const cumulativePath = '/cumulative-rainfall.html';
+      const overviewLink = sidebar.querySelector('#rainfallMenu a:first-child');
+      const seasonalityLink = sidebar.querySelector('#rainfallMenu a:nth-child(2)');
+      const cumulativeLink = sidebar.querySelector('#rainfallMenu a:nth-child(3)');
+      function syncSourceLinks() {
+        const inhouse = inhouseOverview ||
+          ([seasonalityPath, cumulativePath].includes(path) &&
+            new URLSearchParams(location.search).get('data') === 'inhouse');
+        overviewLink.href = inhouse ? '/inhouse/?page=overview' : '/';
+        const suffix = inhouse ? '?data=inhouse' : '';
+        seasonalityLink.href = seasonalityPath + suffix;
+        cumulativeLink.href = cumulativePath + suffix;
+      }
+      document.addEventListener('change', event => {
+        if (path === seasonalityPath && event.target.id === 'compareInhouse') {
+          const url = new URL(location.href);
+          if (event.target.checked) url.searchParams.set('data', 'inhouse');
+          else url.searchParams.delete('data');
+          history.replaceState(null, '', url);
+        }
+        syncSourceLinks();
+      });
+      window.addEventListener('popstate', syncSourceLinks);
+      syncSourceLinks();
+    }
 
     sidebar.querySelector('#signOut').addEventListener('click', async () => {
       if (window.plantRainfallHubReset) window.plantRainfallHubReset();  // DWS Hub SDK: forget the user
@@ -134,5 +147,6 @@
     });
   }
 
-  fetch('/api/me').then(response => response.ok ? response.json() : null).then(me => { if (me) render(me); });
+  window.dashboardSession = fetch('/api/me').then(response => response.ok ? response.json() : null);
+  window.dashboardSession.then(me => { if (me) render(me); });
 })();

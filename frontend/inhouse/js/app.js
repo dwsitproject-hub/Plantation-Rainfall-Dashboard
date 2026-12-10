@@ -14,13 +14,6 @@ const iso=d=>d.toISOString().slice(0,10);
 const fmt=n=>new Intl.NumberFormat("en-GB",{maximumFractionDigits:1}).format(n);
 const svg=(name,attrs={})=>{const e=document.createElementNS("http://www.w3.org/2000/svg",name);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));return e};
 
-function prepareDaily(records){
-  const tools=new Map();
-  records.forEach(r=>{const key=`${r[0]}|${r[1]}|${r[4]}|${r[3]}`;tools.set(key,Math.max(tools.get(key)??-Infinity,r[5]));});
-  const days=new Map();
-  tools.forEach((value,key)=>{const [company,estate,date]=key.split("|");const dayKey=`${company}|${estate}|${date}`;if(!days.has(dayKey))days.set(dayKey,[]);days.get(dayKey).push(value);});
-  return [...days].map(([key,values])=>{const [company,estate,date]=key.split("|");return{company,estate,date,value:values.reduce((a,b)=>a+b,0)/values.length};}).sort((a,b)=>a.date.localeCompare(b.date));
-}
 function locationFor(company,estate){return state.locationById.get(`${company}${estate}`)}
 function matchesLocation(location){return(state.region==="ALL"||location.region===state.region)&&(state.company==="ALL"||location.company===state.company)&&(state.estate==="ALL"||location.estate===state.estate)}
 function visibleLocations(){return state.locations.filter(matchesLocation)}
@@ -228,4 +221,13 @@ document.querySelectorAll(".tabs button").forEach(b=>b.addEventListener("click",
 document.querySelectorAll(".page").forEach(page=>page.classList.toggle("active",page.id===`${state.page}Page`));
 let resizeTimer;window.addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(state.page==="seasonality")renderRainfallSeasonality();if(state.page==="overview")renderOverview();if(state.page==="cumulative")renderCumulative()},150)});
 const allRegionsDataUrl=location.pathname.includes("/inhouse/")?"/api/data":"data/all_regions_dashboard.json";
-Promise.all(["data/rainfall_daily.json","data/plantations.json","data/forecast_14day.json",allRegionsDataUrl].map(url=>fetch(url).then(r=>r.ok?r.json():r.json().catch(()=>({})).then(body=>Promise.reject(new Error(body.error||`${url} load failed: ${r.status}`)))))).then(([rainfall,plantations,forecast,allRegions])=>{state.raw=rainfall;state.daily=prepareDaily(rainfall.records);state.locations=plantations.locations;state.locationById=new Map(state.locations.map(l=>[l.id,l]));state.forecastData=forecast;state.forecastById=new Map(forecast.forecasts.map(f=>[f.id,f]));state.allRegionsData=allRegions;state.years=[...new Set(state.daily.map(r=>Number(r.date.slice(0,4))))].sort();const latestDate=parseDate(state.daily.at(-1).date),baselineYears=state.years.filter(y=>y<Math.max(...state.years));state.forecastStartYear=baselineYears[0]??state.years[0];state.forecastEndYear=baselineYears.at(-1)??state.years.at(-1);$("dataThrough").textContent=latestDate.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});const first=forecast.forecasts[0],actualEnd=first?.actual_dates?.at(-1),forecastStart=(first?.forecast_dates||first?.dates||[])[0],forecastEnd=(first?.forecast_dates||first?.dates||[]).at(-1);$("forecastCoverage").textContent=forecastStart&&forecastEnd?`External actual through ${displayDate(actualEnd)} · Forecast ${displayDate(forecastStart)}–${displayDate(forecastEnd)} · ${state.locations.length} plantations`:"Forecast unavailable";populateFilters()}).catch(err=>{document.querySelector("main").innerHTML=`<div class="empty"><strong>Dashboard data could not be loaded.</strong><br>${err.message}</div>`});
+Promise.all(["data/rainfall_daily.json","data/plantations.json","data/forecast_14day.json",allRegionsDataUrl].map(url=>fetch(url).then(r=>r.ok?r.json():r.json().catch(()=>({})).then(body=>Promise.reject(new Error(body.error||`${url} load failed: ${r.status}`)))))).then(([rainfall,plantations,forecast,allRegions])=>{state.raw=rainfall;state.daily=RainfallMetrics.prepareDaily(rainfall.records);state.locations=plantations.locations;state.locationById=new Map(state.locations.map(l=>[l.id,l]));state.forecastData=forecast;state.forecastById=new Map(forecast.forecasts.map(f=>[f.id,f]));state.allRegionsData=allRegions;state.years=[...new Set(state.daily.map(r=>Number(r.date.slice(0,4))))].sort();const latestDate=parseDate(state.daily.at(-1).date),baselineYears=state.years.filter(y=>y<Math.max(...state.years));state.forecastStartYear=baselineYears[0]??state.years[0];state.forecastEndYear=baselineYears.at(-1)??state.years.at(-1);$("dataThrough").textContent=latestDate.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});const first=forecast.forecasts[0],actualEnd=first?.actual_dates?.at(-1),forecastStart=(first?.forecast_dates||first?.dates||[])[0],forecastEnd=(first?.forecast_dates||first?.dates||[]).at(-1);$("forecastCoverage").textContent=forecastStart&&forecastEnd?`External actual through ${displayDate(actualEnd)} · Forecast ${displayDate(forecastStart)}–${displayDate(forecastEnd)} · ${state.locations.length} plantations`:"Forecast unavailable";populateFilters()}).catch(err=>{document.querySelector("main").innerHTML=`<div class="empty"><strong>Dashboard data could not be loaded.</strong><br>${err.message}</div>`});
+
+const overviewSource = document.querySelector('#overviewSource');
+if (overviewSource) {
+  overviewSource.closest('label').hidden = true;
+  window.dashboardSession.then(user => {
+    overviewSource.closest('label').hidden = state.page !== 'overview' || !user?.sections.includes('all_regions');
+  });
+  overviewSource.onchange = event => location.assign(event.target.value);
+}

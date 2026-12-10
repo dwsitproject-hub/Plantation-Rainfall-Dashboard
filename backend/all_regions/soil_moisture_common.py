@@ -1,4 +1,4 @@
-"""Shared helpers for the native ECMWF IFS 28-100 cm soil-moisture pipeline."""
+"""Shared helpers for the native ECMWF IFS soil-moisture pipeline."""
 
 from __future__ import annotations
 
@@ -10,9 +10,22 @@ from backend.all_regions.rainfall_common import REGIONS, response_items
 
 
 SOIL_DEPTH_CM = "28-100"
-SOIL_VARIABLE = "soil_moisture_28_to_100cm"
-SOIL_METRIC = "soil_moisture_m3_m3"
-SOIL_METHOD = "Native ECMWF IFS 28-100 cm; hourly values averaged by local day"
+SOIL_VARIABLES = {
+    "0-7": "soil_moisture_0_to_7cm",
+    "7-28": "soil_moisture_7_to_28cm",
+    SOIL_DEPTH_CM: "soil_moisture_28_to_100cm",
+}
+# Keep the stored metric identifier for existing 28–100 cm data.
+SOIL_METRICS = {
+    "0-7": "soil_moisture_0_7_m3_m3",
+    "7-28": "soil_moisture_7_28_m3_m3",
+    SOIL_DEPTH_CM: "soil_moisture_m3_m3",
+}
+
+
+def soil_method(depth: str, section: str = "hourly") -> str:
+    detail = "daily mean from Open-Meteo" if section == "daily" else "hourly values averaged by local day"
+    return f"Native ECMWF IFS {depth} cm; {detail}"
 
 
 def native_soil_rows(
@@ -20,9 +33,11 @@ def native_soil_rows(
     section: str,
     data_type: str,
     source: str,
-    method: str,
+    depth: str,
 ) -> list[dict[str, Any]]:
-    """Average the native 28-100 cm ECMWF IFS field by local calendar day."""
+    """Read daily means or average hourly values for one layer by local calendar day."""
+    variable = SOIL_VARIABLES[depth] + ("_mean" if section == "daily" else "")
+    metric = SOIL_METRICS[depth]
     items = response_items(payload)
     if len(items) != len(REGIONS):
         raise RuntimeError(f"Expected {len(REGIONS)} locations, received {len(items)}")
@@ -31,7 +46,7 @@ def native_soil_rows(
     for (country, region, latitude, longitude), item in zip(REGIONS, items):
         block = item.get(section, {})
         times = block.get("time", [])
-        values = block.get(SOIL_VARIABLE, [])
+        values = block.get(variable, [])
         if len(times) != len(values):
             raise RuntimeError(f"Mismatched {section} arrays for {country} / {region}")
         by_day: dict[str, list[float]] = defaultdict(list)
@@ -45,11 +60,11 @@ def native_soil_rows(
                 "country": country, "region": region,
                 "latitude": f"{latitude:.2f}", "longitude": f"{longitude:.2f}",
                 "date": day,
-                "soil_moisture_m3_m3": round(sum(values) / len(values), 5),
-                "soil_depth_cm": SOIL_DEPTH_CM, "data_type": data_type,
-                "soil_method": method, "retrieved_at_utc": retrieved_at,
+                metric: round(sum(values) / len(values), 5),
+                "soil_depth_cm": depth, "data_type": data_type,
+                "soil_method": soil_method(depth, section), "retrieved_at_utc": retrieved_at,
                 "source": source,
             })
     if not rows:
-        raise RuntimeError("Open-Meteo returned no usable native 28-100 cm soil-moisture values")
+        raise ValueError(f"Open-Meteo returned no usable native {depth} cm soil-moisture values")
     return rows

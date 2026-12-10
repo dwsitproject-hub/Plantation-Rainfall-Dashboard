@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 from backend.all_regions.rainfall_common import OVERALL_LABELS, is_major_plantation_region, region_members
-from backend.all_regions.soil_moisture_common import SOIL_DEPTH_CM
+from backend.all_regions.soil_moisture_common import SOIL_DEPTH_CM, SOIL_METRICS
 from backend.database import repository
 
 
@@ -96,9 +96,11 @@ def _read(value_field: str) -> list[dict]:
     return retained
 
 
-def build_payload() -> dict:
+def build_payload(soil_depth: str = SOIL_DEPTH_CM) -> dict:
     rain = _read("rainfall_mm")
-    soil = _read("soil_moisture_m3_m3")
+    soil = _read(SOIL_METRICS[soil_depth])
+    if soil_depth != SOIL_DEPTH_CM and not any(r["type"] == "historical_actual" for r in soil):
+        raise LookupError(f"{soil_depth} cm soil-moisture history is unavailable. Run the data refresh.")
     temperature = _read("temperature_mean_c")
     if not rain or not soil or not temperature:
         raise RuntimeError("Rainfall, soil-moisture and temperature data are required. Run the data refresh.")
@@ -297,9 +299,18 @@ def build_payload() -> dict:
     return {"generated": datetime.now().isoformat(timespec="seconds"), "lastActual": last_actual,
             "rainLastActual": rain_last_actual, "soilLastActual": soil_last_actual,
             "temperatureLastActual": temperature_last_actual,
-            "forecastEnd": max(r["date"] for r in forecasts), "regions": summaries,
+            "forecastEnd": max((r["date"] for r in forecasts), default=last_actual), "regions": summaries,
             "daily": daily_rows, "rainDaily": rain_daily_rows, "soilDaily": soil_daily_rows,
             "temperatureDaily": temperature_daily_rows,
             "monthly": monthly_rows, "weekly": weekly_rows,
-            "seasonality": seasonality, "soilDepthCm": SOIL_DEPTH_CM,
+            "seasonality": seasonality, "soilDepthCm": soil_depth,
             "soilModel": "ECMWF IFS", "soilHistoryStart": soil_history_start}
+
+
+
+def build_soil_depth_payload(depth: str) -> dict:
+    """The alternate soil data used by the daily and seasonality charts."""
+    payload = build_payload(depth)
+    return {key: payload[key] for key in (
+        "soilDepthCm", "soilDaily", "soilLastActual", "soilHistoryStart", "weekly", "monthly",
+    )}

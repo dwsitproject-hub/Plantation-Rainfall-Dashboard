@@ -19,6 +19,13 @@ python -m backend.auth.create_admin      # once: first administrator account
 python -m backend.run_dashboard          # refresh data and open the dashboard
 ```
 
+The rainfall overview and seasonality pages support the native ECMWF IFS
+0–7 cm, 7–28 cm and 28–100 cm soil-moisture layers. After deploying this
+change to an existing database, run the normal data refresh
+(`python -m backend.update_dashboard_data` in the backend environment).
+It upgrades the schema and backfills the shallower history from 2017. The
+existing 28–100 cm layer remains available during the backfill.
+
 Or run it as two containers, nginx frontend and Python backend (see the operations guide):
 
 ```powershell
