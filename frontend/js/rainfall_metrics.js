@@ -99,5 +99,19 @@
     const shift = days => new Date(end.getTime() + days * 86400000).toISOString().slice(0, 10);
     return { from: shift(-offset), to: latest, previousFrom: shift(-offset - 7), previousTo: shift(-7) };
   }
-  return { completeForecastWeeks, completeCurrentWeek, regionalDailyAverages, weekToDateWindow };
+  function prepareDaily(records) {
+    const toolsByDay = new Map();
+    for (const [company, estate, , tool, date, amount] of records) {
+      if (!finiteValue(amount)) continue;
+      const key = [company, estate, date].join('|');
+      if (!toolsByDay.has(key)) toolsByDay.set(key, new Map());
+      const tools = toolsByDay.get(key);
+      tools.set(tool, Math.max(tools.get(tool) ?? -Infinity, Number(amount)));
+    }
+    return [...toolsByDay].map(([key, tools]) => {
+      const [company, estate, date] = key.split('|');
+      return {company, estate, date, value: mean([...tools.values()])};
+    }).sort((a, b) => a.date.localeCompare(b.date));
+  }
+  return { prepareDaily, completeForecastWeeks, completeCurrentWeek, regionalDailyAverages, weekToDateWindow };
 });

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const metrics = require('../../frontend/inhouse/js/rainfall_metrics.js');
+const metrics = require('../../frontend/js/rainfall_metrics.js');
 const dates = (start, count) => Array.from({length: count}, (_, index) =>
   new Date(Date.parse(start + 'T00:00:00Z') + index * 86400000).toISOString().slice(0, 10));
 

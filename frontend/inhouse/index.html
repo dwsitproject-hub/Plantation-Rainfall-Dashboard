@@ -22,7 +22,7 @@
 
   <main>
     <section class="filters" aria-label="Dashboard filters">
-      <label>Province / region<select id="regionFilter"></select></label>
+      <label hidden data-requires-section="all_regions">Data source<select id="overviewSource"><option value="/">All regions</option><option value="/inhouse/" selected>Inhouse plantation</option></select></label><label>Province / region<select id="regionFilter"></select></label>
       <label>Company code<select id="companyFilter"></select></label>
       <label>Estate code<select id="estateFilter"></select></label>
       <label class="year-filter">Year<select id="yearFilter"></select></label>
@@ -108,7 +108,7 @@
   </main>
   <div id="chartTooltip" class="chart-tooltip" hidden></div>
   <script src="/js/sidebar.js?v=20261102-comparison"></script>
-  <script src="js/rainfall_metrics.js?v=2"></script>
+  <script src="/js/rainfall_metrics.js"></script>
   <script src="js/app.js?v=25"></script>
 </body>
 </html>
